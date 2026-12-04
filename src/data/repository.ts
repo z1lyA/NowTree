@@ -39,7 +39,8 @@ export interface TransactionRepository {
   // 因为 JSON 下 Option<Option<i64>> 无法表达 Some(None)。
   // clear_reminder=true 时把 reminder_time 置 NULL（清空提醒）。
   // clear_note=true 时把 note 置 NULL（清空备注）。
-  update(id: number, patch: Partial<Transaction> & { clear_parent?: boolean; clear_reminder?: boolean; clear_note?: boolean }): Promise<Transaction>;
+  // clear_completed=true 时把 completed_time 置 NULL（取消完成）。
+  update(id: number, patch: Partial<Transaction> & { clear_parent?: boolean; clear_reminder?: boolean; clear_note?: boolean; clear_completed?: boolean }): Promise<Transaction>;
   softDelete(id: number): Promise<void>;
   convertFromInbox(id: number, input: ConvertInput): Promise<Transaction>;
   // 回收站：列出已软删除、恢复、彻底删除、清空

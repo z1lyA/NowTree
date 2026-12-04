@@ -56,7 +56,8 @@ export default function AddModal({
           // inbox 时类型选择不显示，category 仅作占位（保存逻辑按 props 处理）
           category: isInbox ? "next_action" : (category as Category),
           priority: 1,
-          deadlineType: "none",
+          // 只对 Next Actions 生效：Inbox 无时间要求属性，Project / Waiting / Someday 保持"无"
+          deadlineType: category === "next_action" ? "today" : "none",
           deadlineDate: "",
           reminderTime: "",
         }}

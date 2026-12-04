@@ -165,7 +165,7 @@ export function useShell(deps: UseShellDeps): UseShellReturn {
       await Promise.all([loadActive(), loadInbox(), loadTrash()]);
       showToast(`成功导入 ${res.count} 条事务`);
     } catch (e) {
-      showToast("导入失败：" + (e as Error).message);
+      showToast("导入失败：" + (e instanceof Error ? e.message : String(e)));
     } finally {
       setImportMeta(null);
     }

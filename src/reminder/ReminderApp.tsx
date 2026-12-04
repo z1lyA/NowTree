@@ -122,10 +122,12 @@ export default function ReminderApp() {
   }, []);
 
   // ===== 10 秒自动收起（悬停暂停） =====
-  // 每个窗口各自计时：先到的卡片先收，符合「独立弹窗」的预期。
+  // 只有 task 卡是"通知"，10 秒自动收起；review / daily 是"待处理"，必须等用户动手。
   useEffect(() => {
     if (!card || paused) return;
-    const timer = window.setTimeout(() => closeCard(), AUTO_HIDE_MS);
+    const autoHideMs = card.kind === "task" ? AUTO_HIDE_MS : null;
+    if (!autoHideMs) return;
+    const timer = window.setTimeout(() => closeCard(), autoHideMs);
     return () => window.clearTimeout(timer);
   }, [card, paused]);
 
@@ -183,15 +185,13 @@ export default function ReminderApp() {
     }
   }
 
-  // 完成：写库（completed + 清提醒）→ 广播数据变更 → 关闭本窗口
-  function completeTask(c: ReminderCard) {
+  // 收到：只标记提醒已处理并清除提醒时间，不改变事务完成状态 → 广播数据变更 → 关闭本窗口
+  function acknowledgeTask(c: ReminderCard) {
     if (c.id == null) return;
     void runCardAction(async () => {
       await invoke("update_transaction", {
         id: c.id,
         patch: {
-          status: "completed",
-          completed_time: new Date().toISOString(),
           reminder_done: 1,
           clear_reminder: true,
         },
@@ -295,9 +295,9 @@ export default function ReminderApp() {
                   type="button"
                   className="btn-primary"
                   disabled={busy}
-                  onClick={() => completeTask(card)}
+                  onClick={() => acknowledgeTask(card)}
                 >
-                  完成
+                  收到
                 </button>
               </>
             )}

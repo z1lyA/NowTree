@@ -1,5 +1,7 @@
+mod backup;
 mod commands;
 mod db;
+mod log;
 mod models;
 mod reminder;
 
@@ -72,8 +74,34 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let handle = app.handle().clone();
-            let db = Db::new(&handle).expect("failed to open database");
-            db.init().expect("failed to init database");
+            let data_dir = handle.path().app_data_dir().map_err(|e| e.to_string())?;
+            log::init(&data_dir.join("logs"));
+
+            let db = Db::new(&handle).map_err(|e| {
+                log::write("ERROR", &format!("打开数据库失败：{e}"));
+                e
+            })?;
+            db.init().map_err(|e| {
+                log::write("ERROR", &format!("初始化/迁移数据库失败：{e}"));
+                e
+            })?;
+            log::write("INFO", "数据库初始化与迁移完成");
+
+            {
+                let conn = db.0.lock().unwrap_or_else(|e| e.into_inner());
+                // 备份失败只记日志，绝不阻断启动
+                match backup::run_daily_backup(&conn, &data_dir.join("backups")) {
+                    Ok(Some(path)) => {
+                        log::write("INFO", &format!("每日备份完成：{}", path.display()));
+                    }
+                    Ok(None) => {
+                        log::write("INFO", "今日已有数据库备份，跳过");
+                    }
+                    Err(e) => {
+                        log::write("WARN", &format!("每日备份失败：{e}"));
+                    }
+                }
+            }
             app.manage(db);
             // 1.1.5：提醒弹窗的暂存队列 / 就绪标记（卡片投递走 reminder.rs）
             app.manage(reminder::ReminderState::default());
@@ -131,6 +159,7 @@ pub fn run() {
             // 1.1.5：关闭确认时把主窗口提到最前 / 解除临时置顶
             commands::bring_main_to_front,
             commands::release_main_topmost,
+            commands::log_frontend_error,
             // 1.1.5：右下角自定义提醒弹窗（卡片投递 / 取件 / 自适应高度 / 关闭 / 唤起主窗口）
             // 1.1.9：改成一卡一窗口，取件 / 自适应高度 / 关闭都按调用窗口的槽位处理
             reminder::show_reminder_cards,

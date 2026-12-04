@@ -58,6 +58,8 @@ Thumbs.db
 
 # ---------- 临时 / 本地工具 / 个人笔记 ----------
 Materials/
+# .scratch/ 是技能的工作草稿区，不入库
+.scratch/
 
 # ---------- 其他 ----------
 *.pdb
@@ -66,6 +68,6 @@ Materials/
 RELEASE_NOTES*.md
 CHANGELOG_DRAFT*.md
 
-# ---------- AI agent 本地上下文（仅本地保留，不入库；忽略规则随下个版本提交） ----------
-AGENTS.md
+# ---------- AI agent 上下文 ----------
+# AGENTS.md 自 2026-12-03 起随仓库入库（只放长期稳定的协作约定，本机专属信息不要写进去）。
 

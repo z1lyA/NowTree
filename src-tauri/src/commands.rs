@@ -51,6 +51,8 @@ pub struct PatchInput {
     // 清空备注：传 true 时把 note 置 NULL（与 clear_reminder 同一范式；
     // 否则 JSON 里 note=null 会被反序列化为 None，导致「不更新该列」而清不掉）。
     pub clear_note: Option<bool>,
+    // 清空完成时间：传 true 时把 completed_time 置 NULL（与 clear_note 同一范式）。
+    pub clear_completed: Option<bool>,
     pub time_slot: Option<String>,
     pub show_in_next: Option<i64>,
     pub order_index: Option<i64>,
@@ -283,7 +285,9 @@ pub fn update_transaction(
     if let Some(v) = patch.order_index {
         add!("order_index", v);
     }
-    if let Some(v) = patch.completed_time {
+    if let Some(true) = patch.clear_completed {
+        add!("completed_time", Option::<String>::None);
+    } else if let Some(v) = patch.completed_time {
         add!("completed_time", v);
     }
     if let Some(true) = patch.clear_reminder {
@@ -581,7 +585,91 @@ pub fn read_backup_meta(app: tauri::AppHandle) -> Result<Option<BackupMeta>, Str
     }))
 }
 
-// 导入：接收已选文件路径，逐行 upsert（同 id 覆盖，新 id 插入），保留父子关系。
+// 导入前全量校验：任何一行不合法就整体拒绝、一行不写，返回最多前 5 条具体原因。
+fn validate_import_rows(conn: &Connection, rows: &mut [ImportRow]) -> Result<(), String> {
+    use std::collections::HashSet;
+
+    let mut file_ids = HashSet::with_capacity(rows.len());
+    let mut errors: Vec<String> = Vec::new();
+
+    for (idx, r) in rows.iter().enumerate() {
+        if !file_ids.insert(r.id) {
+            errors.push(format!("第 {} 行 (id={}): 文件内 id 重复", idx + 1, r.id));
+        }
+    }
+
+    // 预加载库内已有的 id，用于校验 parent_id 跨导入引用
+    let mut db_ids = HashSet::new();
+    {
+        let mut stmt = conn
+            .prepare("SELECT id FROM transactions")
+            .map_err(|e| e.to_string())?;
+        let mut qrows = stmt.query([]).map_err(|e| e.to_string())?;
+        while let Some(row) = qrows.next().map_err(|e| e.to_string())? {
+            db_ids.insert(row.get::<_, i64>(0).map_err(|e| e.to_string())?);
+        }
+    }
+
+    let mut seen_sync_ids = HashSet::with_capacity(rows.len());
+    for (idx, r) in rows.iter_mut().enumerate() {
+        let row_tag = format!("第 {} 行 (id={})", idx + 1, r.id);
+
+        if r.title.trim().is_empty() {
+            errors.push(format!("{row_tag}: title 不能为空"));
+        }
+        if !matches!(r.status.as_str(), "inbox" | "active" | "completed") {
+            errors.push(format!("{row_tag}: 非法 status '{}'", r.status));
+        }
+        if let Some(cat) = &r.category {
+            if !matches!(
+                cat.as_str(),
+                "next_action" | "project" | "waiting" | "someday" | "habit"
+            ) {
+                errors.push(format!("{row_tag}: 非法 category '{}'", cat));
+            }
+        }
+        if !matches!(
+            r.deadline_type.as_str(),
+            "none" | "today" | "tomorrow" | "week" | "next_week" | "month" | "date"
+        ) {
+            errors.push(format!("{row_tag}: 非法 deadline_type '{}'", r.deadline_type));
+        }
+        if !matches!(r.time_slot.as_str(), "none" | "morning" | "noon" | "evening") {
+            errors.push(format!("{row_tag}: 非法 time_slot '{}'", r.time_slot));
+        }
+        if let Some(pid) = r.parent_id {
+            if !file_ids.contains(&pid) && !db_ids.contains(&pid) {
+                errors.push(format!("{row_tag}: parent_id {} 指向不存在的事务", pid));
+            }
+        }
+
+        // sync_id 为空则补新 UUID；非空且文件内重复则报错
+        match &r.sync_id {
+            Some(sid) if !sid.trim().is_empty() => {
+                if !seen_sync_ids.insert(sid.clone()) {
+                    errors.push(format!("{row_tag}: sync_id '{}' 文件内重复", sid));
+                }
+            }
+            _ => {
+                r.sync_id = Some(uuid::Uuid::new_v4().to_string());
+            }
+        }
+    }
+
+    if !errors.is_empty() {
+        let total = errors.len();
+        let preview: Vec<String> = errors.into_iter().take(5).collect();
+        let suffix = if total > 5 {
+            format!("\n…共 {total} 处错误")
+        } else {
+            String::new()
+        };
+        return Err(format!("导入校验失败，已取消写入：\n{}{}", preview.join("\n"), suffix));
+    }
+    Ok(())
+}
+
+// 导入：接收已选文件路径，全量校验后在单事务内 upsert（全有或全无），保留父子关系。
 // 返回结构化 { count }（C10：替代原先 "imported N" 字符串，前端不再靠正则抠数字）。
 // 文件选择由 read_backup_meta 先行完成（以便确认弹窗）。
 #[derive(Serialize)]
@@ -591,10 +679,13 @@ pub struct ImportResult {
 #[tauri::command]
 pub fn import_data(state: State<Db>, path: String) -> Result<ImportResult, String> {
     let content = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    let rows = parse_import_rows(&content)?;
+    let mut rows = parse_import_rows(&content)?;
     let conn = state.0.lock().unwrap_or_else(|e| e.into_inner());
+    validate_import_rows(&conn, &mut rows)?;
+
+    conn.execute_batch("BEGIN IMMEDIATE").map_err(|e| e.to_string())?;
     for r in &rows {
-        conn.execute(
+        if let Err(e) = conn.execute(
             "INSERT OR REPLACE INTO transactions \
              (id, title, note, category, status, deadline_type, deadline_date, priority, \
               created_time, completed_time, updated_time, parent_id, show_in_next, deleted, \
@@ -623,8 +714,14 @@ pub fn import_data(state: State<Db>, path: String) -> Result<ImportResult, Strin
                 r.deleted_at,
                 r.wait_auto_next.unwrap_or(0)
             ],
-        )
-        .map_err(|e| e.to_string())?;
+        ) {
+            let _ = conn.execute_batch("ROLLBACK");
+            return Err(e.to_string());
+        }
+    }
+    if let Err(e) = conn.execute_batch("COMMIT") {
+        let _ = conn.execute_batch("ROLLBACK");
+        return Err(e.to_string());
     }
     drop(conn);
     Ok(ImportResult { count: rows.len() })
@@ -722,5 +819,15 @@ pub fn get_system_theme() -> String {
     {
         "light".to_string()
     }
+}
+
+/// 1.1.10：接收前端错误边界与全局异常日志，写入本地日志文件。
+#[tauri::command]
+pub fn log_frontend_error(level: String, message: String) {
+    let lv = match level.as_str() {
+        "INFO" | "WARN" | "ERROR" | "PANIC" => level.as_str(),
+        _ => "ERROR",
+    };
+    crate::log::write(lv, &format!("[frontend] {message}"));
 }
 

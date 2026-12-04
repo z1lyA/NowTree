@@ -1,4 +1,3 @@
-import type { TimeSlot } from "../types/transaction";
 import { getSlotBounds } from "./slotBounds";
 
 export type ClockSlot = "morning" | "noon" | "evening" | "rest";
@@ -18,6 +17,3 @@ export function currentClockSlot(d: Date = new Date()): ClockSlot {
   if (h < eveningStart) return "noon";
   return "evening";
 }
-
-// 仅返回三个任务时段，供需要遍历时段的场景使用（不含 rest）。
-export const TASK_SLOTS: TimeSlot[] = ["morning", "noon", "evening"];

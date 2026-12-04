@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS transactions (
   note            TEXT,
   category        TEXT,                       -- next_action|project|waiting|someday|NULL(Inbox)
   status          TEXT    NOT NULL DEFAULT 'inbox',   -- inbox|active|completed
-  deadline_type   TEXT    NOT NULL DEFAULT 'none',   -- none|today|week|month|date
+  deadline_type   TEXT    NOT NULL DEFAULT 'none',   -- none|today|tomorrow|week|next_week|month|date
   deadline_date   TEXT,                        -- 仅 date 时填 YYYY-MM-DD
   priority        INTEGER,                     -- 1..5，可空
   created_time    TEXT    NOT NULL,           -- ISO 8601

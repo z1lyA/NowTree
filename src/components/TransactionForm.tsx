@@ -16,6 +16,7 @@ import {
   type DeadlineType,
 } from "../types/transaction";
 import { showToast } from "../toast";
+import { ReminderTimePopover } from "./TimeWheel";
 
 export interface TxFormValues {
   title: string;
@@ -55,13 +56,6 @@ function formatReminder(iso: string) {
   return iso.replace("T", " ");
 }
 
-// 当前本地时间，供 datetime-local 的 min 属性用（YYYY-MM-DDTHH:MM），从 UI 层面阻止选过去时间。
-function nowLocalDatetime(): string {
-  const d = new Date();
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-
 // 程序化打开原生日期/时间选择器（必须在用户手势内调用）
 function openPicker(ref: React.RefObject<HTMLInputElement>) {
   const el = ref.current;
@@ -99,9 +93,9 @@ export default function TransactionForm({
   const [reminderTime, setReminderTime] = useState(initial.reminderTime);
   const [deadlineInteracted, setDeadlineInteracted] = useState(false);
   const [reminderInteracted, setReminderInteracted] = useState(false);
+  const [reminderOpen, setReminderOpen] = useState(false);
   const savingRef = useRef(false);
   const dateRef = useRef<HTMLInputElement>(null);
-  const reminderRef = useRef<HTMLInputElement>(null);
 
   // 1.0.2 优化：编辑已逾期项时，时间要求下拉「伪装」显示成「无」，但内部 deadlineType 仍保留真实值，
   // 不触碰数据 → 列表中的逾期红标照常保留；用户一旦操作该栏（deadlineInteracted）即解除伪装、走真实逻辑。
@@ -121,6 +115,7 @@ export default function TransactionForm({
     setReminderTime(initial.reminderTime);
     setDeadlineInteracted(false);
     setReminderInteracted(false);
+    setReminderOpen(false);
     savingRef.current = false;
   }, [resetKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -197,8 +192,8 @@ export default function TransactionForm({
     setDeadlineInteracted(true);
   }
 
-  function onReminderChange(e: React.ChangeEvent<HTMLInputElement>) {
-    setReminderTime(e.target.value);
+  function handleReminderSelect(val: string) {
+    setReminderTime(val);
     setReminderInteracted(true);
   }
 
@@ -316,18 +311,18 @@ export default function TransactionForm({
               type="button"
               className="reminder-icon-btn"
               title="选择提醒时间"
-              onClick={() => openPicker(reminderRef)}
+              onClick={() => setReminderOpen((o) => !o)}
             >
               📅
             </button>
-            <input
-              ref={reminderRef}
-              type="datetime-local"
-              className="reminder-input-hidden"
-              value={reminderTime}
-              min={nowLocalDatetime()}
-              onChange={onReminderChange}
-            />
+            {reminderOpen && (
+              <ReminderTimePopover
+                value={reminderTime}
+                minDate={todayStr()}
+                onChange={handleReminderSelect}
+                onClose={() => setReminderOpen(false)}
+              />
+            )}
             {reminderTime && (
               <span className="reminder-value">{formatReminder(reminderTime)}</span>
             )}

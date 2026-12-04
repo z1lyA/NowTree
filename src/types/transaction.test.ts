@@ -232,3 +232,26 @@ describe("deadlineOptionLabel", () => {
     expect(deadlineOptionLabel("none")).toBe("无");
   });
 });
+
+describe("normalizeDeadline（G9 具体日期语义）", () => {
+  const base = new Date(2026, 10, 25, 10, 0, 0); // 2026-11-25
+
+  it("具体日期为空时退回 none", () => {
+    expect(normalizeDeadline("date", null, base)).toEqual({ type: "none", date: null });
+    expect(normalizeDeadline("date", "", base)).toEqual({ type: "none", date: null });
+  });
+
+  it("具体日期为明天时归一为 tomorrow 并保留锚点", () => {
+    expect(normalizeDeadline("date", "2026-11-26", base)).toEqual({
+      type: "tomorrow",
+      date: "2026-11-26",
+    });
+  });
+
+  it("具体日期为后天时保持 date", () => {
+    expect(normalizeDeadline("date", "2026-11-27", base)).toEqual({
+      type: "date",
+      date: "2026-11-27",
+    });
+  });
+});

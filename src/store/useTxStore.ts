@@ -198,7 +198,7 @@ export const useTxStore = create<TxStore>((set, get) => ({
     if (!t) return;
     const patch =
       t.status === "completed"
-        ? { status: "active" as const, completed_time: null }
+        ? { status: "active" as const, completed_time: null, clear_completed: true }
         : { status: "completed" as const, completed_time: nowISO() };
     const updated = await transactionRepo.update(id, patch);
     set({ active: get().active.map((x) => (x.id === id ? updated : x)) });

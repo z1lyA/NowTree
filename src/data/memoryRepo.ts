@@ -93,18 +93,19 @@ export class MemoryTransactionRepository implements TransactionRepository {
 
   async update(
     id: number,
-    patch: Partial<Transaction> & { clear_parent?: boolean; clear_reminder?: boolean; clear_note?: boolean },
+    patch: Partial<Transaction> & { clear_parent?: boolean; clear_reminder?: boolean; clear_note?: boolean; clear_completed?: boolean },
   ): Promise<Transaction> {
     const t = this.items.find((x) => x.id === id);
     if (!t) throw new Error(`Transaction ${id} not found`);
     // 把「清空标志」从 patch 中剥离并显式落实，避免它们作为杂散字段落到事务对象上。
-    const { clear_parent, clear_reminder, clear_note, ...rest } = patch;
+    const { clear_parent, clear_reminder, clear_note, clear_completed, ...rest } = patch;
     // A3 修复：返回全新对象（展开 t 再叠加变更），而非原地 Object.assign 返回同一引用。
     // 原写法在内存回退路径下会让 React 因引用相等而跳过重渲染，表现为「编辑/备注存不进去」。
     const next: Transaction = { ...t, ...rest, updated_time: nowISO() };
     if (clear_note) next.note = null;
     if (clear_reminder) next.reminder_time = null;
     if (clear_parent) next.parent_id = null;
+    if (clear_completed) next.completed_time = null;
     const idx = this.items.findIndex((x) => x.id === id);
     this.items[idx] = next;
     return next;

@@ -88,4 +88,19 @@ describe("MemoryTransactionRepository A3 引用相等修复（1.0.1）", () => {
     expect(before.status).toBe("inbox"); // 旧引用未被污染
     expect(converted.id).toBe(inbox.id);
   });
+
+  it("clear_completed=true 时显式清空 completed_time 并保留 active 状态", async () => {
+    const done = await repo.update(t.id, {
+      status: "completed",
+      completed_time: "2026-11-25T10:00:00.000Z",
+    });
+    expect(done.completed_time).toBeTruthy();
+
+    const reopened = await repo.update(t.id, {
+      status: "active",
+      clear_completed: true,
+    });
+    expect(reopened.status).toBe("active");
+    expect(reopened.completed_time).toBeNull();
+  });
 });

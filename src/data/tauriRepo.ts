@@ -55,7 +55,7 @@ export class TauriTransactionRepository implements TransactionRepository {
   }
   update(
     id: number,
-    patch: Partial<Transaction> & { clear_parent?: boolean; clear_reminder?: boolean; clear_note?: boolean },
+    patch: Partial<Transaction> & { clear_parent?: boolean; clear_reminder?: boolean; clear_note?: boolean; clear_completed?: boolean },
   ): Promise<Transaction> {
     return call<Transaction>("update_transaction", { id, patch: patchToRow(patch) }).then(rowToTx);
   }

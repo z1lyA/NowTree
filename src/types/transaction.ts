@@ -67,12 +67,17 @@ export function normalizeDeadline(
     if (date && date <= fmtDate(weekRange(base).sun)) return { type: "week", date };
     return { type, date };
   }
+  // ① 空日期的"具体日期"不是有效状态，退回"无"
+  if (type === "date" && !date) return { type: "none", date: null };
   if (type !== "date" || !date) return { type, date };
   const y = base.getFullYear();
   const m = base.getMonth() + 1;
   const d = base.getDate();
   const today = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
   if (date === today) return { type: "today", date: null };
+  // ② 日期正好是明天的，归一成"明天"（保留 date 作为锚点，跨天后自动翻成今日）
+  const tomorrow = fmtDate(new Date(y, base.getMonth(), d + 1));
+  if (date === tomorrow) return { type: "tomorrow", date };
   return { type, date };
 }
 

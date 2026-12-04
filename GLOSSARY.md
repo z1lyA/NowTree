@@ -1,0 +1,98 @@
+# NowTree 领域术语表
+
+NowTree 是一个本地优先的个人 GTD 桌面应用：先无脑收集到 Inbox，再整理为可执行的事务，最后完成与回顾。
+
+## 核心状态与视图
+
+**status**:
+事务的生命周期状态，取值为 `inbox`（未整理）、`active`（已整理待办）、`completed`（已完成），与 `category` 正交。
+_Avoid_: state, stage
+
+**category**:
+已整理事务的 GTD 归属分类，取值为 `next_action`、`project`、`waiting`、`someday`（Inbox 阶段为 `null`），与 `status` 正交。
+_Avoid_: type, kind, folder
+
+**Inbox**:
+无脑收集箱，存放尚未整理、无分类压力的想法（`status='inbox'`），不可直接勾选完成，必须先整理转化为其他类型的事务。
+_Avoid_: 收件箱, 草稿箱
+
+**Next Actions**:
+当前可执行行动视图，展示 `next_action` 及勾选了 `show_in_next` 的项目子事务，并按早 / 午 / 晚 / 未分配四个时段组织，其中未分配是一等公民、可直接勾选完成。
+_Avoid_: Today, 待办列表
+
+**历史（History）**:
+只读归档视图（即将取代「回收站」），展示所有 `status='completed'` 的记录（包括刚完成尚未归档的记录）；历史页内不可编辑或取消完成，只能查看或物理删除。
+_Avoid_: 回收站, Trash, 已完成列表
+
+**回收站（即将废弃）**:
+旧版用于暂存软删除与待清理完成记录的混合抽屉，将在 1.1.11 被「物理删除 + 历史」彻底取代，不得在新功能中复用或恢复。
+
+## 事务属性与关系
+
+**time_slot**:
+事务在 Next Actions 中的时段归属，取值为 `morning`（早）、`noon`（午）、`evening`（晚）或 `none`（未分配）。
+_Avoid_: period, slot_type
+
+**deadline_type / deadline_date**:
+时间要求类型与锚点日期，其中 `deadline_date` 存锚点日期（`YYYY-MM-DD`），用于在跨天时将相对语义（如 `tomorrow`、`next_week`）翻转为当前语义（`today`、`week`）。
+_Avoid_: due_date, expire_at
+
+**parent_id**:
+指向所属父 Project 事务 `id` 的外键，用于构成 Project → 子事务的树状结构（子事务本身存为 `category='next_action'`）。
+_Avoid_: project_id, group_id
+
+**show_in_next**:
+控制隶属于 Project 的子事务是否在 Next Actions 视图中同步显示的布尔标记。
+_Avoid_: pin_to_next, featured
+
+**reminder_time / reminder_done**:
+一次性桌面弹窗提醒的本地触发时间（`YYYY-MM-DDTHH:mm`）与是否已触发标记。
+_Avoid_: alarm_at, notified
+
+**order_index**:
+同一视图或分组内的手动拖拽排序序号。
+_Avoid_: sort_order, weight
+
+**wait_auto_next**:
+标记 `waiting` 事务是否在到期后已自动转入 Next Actions，防止每日扫描重复触发。
+_Avoid_: auto_promoted
+
+**deleted / deleted_at（即将废弃）**:
+旧版软删除标记与时间戳，将在 1.1.11 删除机制改为物理删除后废弃。
+
+**archived_at（即将新增）**:
+记录事务从工作视图中归档收起的时间戳；它只决定是否出现在工作视图，不影响历史记录与统计口径。
+
+**repeat_rule（即将新增）**:
+习惯 / 重复事务的周期规则，分为次数型（每周期任意 N 次）与日历型（固定星期几或每月几号）。
+_Avoid_: recurrence, cron
+
+**converted_at（即将新增）**:
+事务从 Inbox 首次整理转化为可执行状态（`active`）的时间戳，用于衡量灵感转化耗时。
+
+## 动作与统计度量
+
+**归档（Archive）**:
+将工作视图中已完成事务的 `archived_at` 设为当前时间以收起界面（原「一键清理」），归档记录永不删除。
+_Avoid_: 一键清理, 清理已完成, 移入回收站
+
+**跳过（Skip）**:
+放弃本周期内的某一次习惯执行（次数型使本周期目标 −1，日历型跳过该次），不扣分、不写负记录。
+_Avoid_: 漏做, 失败, miss
+
+**达标**:
+习惯在当前周期内的实际完成次数达到调整后（扣除跳过后）的目标次数，且实际完成至少 1 次（若跳过后目标降为 0 次则视为「轮空」）。
+
+**连续达标（Streak）**:
+习惯连续达标的周期数，只在某周期结束时「未达标」才清零中断；跳过或全周期轮空不断连续，但轮空周期不使连续数 +1。
+_Avoid_: 打卡天数, 连续完成
+
+**活跃天数**:
+当月内至少有一条完成记录的**不同本地日期**数（去重计数，每天最多贡献 1 天）。
+_Avoid_: 打卡天数, 在线天数
+
+**cap（1.5.0 候选概念）**:
+当月树高生长的日历进度上限，等于 `今天号数 / 本月天数`（用于防止月初几天内长成满树），待 1.5.0 方案拍板后定稿。
+
+**show（1.5.0 候选概念）**:
+当月树的高度展示比例（取值 `0–1`，受 `cap` 封顶），以 `0.40` 与 `0.75` 为分界划分为三个生长阶段，待 1.5.0 方案拍板后定稿。

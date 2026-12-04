@@ -4,6 +4,39 @@
 
 ---
 
+## 1.1.10（2026-12-04）
+
+本次是**地基加固版本**：补齐「每日自动备份 + 版本化迁移 + 本地日志与错误边界」，修掉取消完成不落库、具体日期语义漏洞、提醒滚轮加速度失控与回顾卡误自动收起等一批真实痛点，并为后续 1.3–1.5 扩展表结构做好准备。
+
+### 新功能
+- **每日数据库自动备份**：应用每次启动在写入前执行 `PRAGMA integrity_check`，校验通过后通过 `VACUUM INTO` 生成当天快照至 `%APPDATA%\com.nowtree.app\backups\nowtree-YYYY-MM-DD.sqlite`（当天已存在则跳过），默认保留最近 7 份。备份失败仅记日志，绝不阻断启动。
+- **本地文件日志与前端错误边界**：新增极简文件日志至 `%APPDATA%\com.nowtree.app\logs\nowtree-YYYY-MM-DD.log`（保留 7 天，记录 `INFO / WARN / ERROR / PANIC` 并保留原 panic hook）；主窗口包裹 `ErrorBoundary` 兜底页（支持一键复制错误信息与重新加载），并转发 `window.error` / `unhandledrejection` 到本地日志；启动期打开/迁移数据库失败不再静默闪退。
+
+### 优化
+- **版本化数据库迁移管线**：使用 `PRAGMA user_version`（当前 `SCHEMA_VERSION = 2`）替代原有的 6 条 `let _ = ALTER TABLE ...`，通过 `ensure_column` 幂等补列；`v < 2` 清洗 `deadline_type='date'` 且日期为空的历史脏行。
+- **JSON 导入全量校验与单事务**：`import_data` 导入前全量校验 `title`、`status`、`category`（放行历史 `habit`）、`deadline_type`、`time_slot`、`parent_id`（文件内或库内存在）、`id` 与 `sync_id` 唯一性（缺省自动补 UUID），任一行不合法即整份拒绝并给出前 5 条具体行号与原因；校验通过后在 `BEGIN IMMEDIATE ... COMMIT` 单事务内写入，失败自动回滚。
+- **Next Actions 新增默认「今日」**：在 Next 视图点击新增时，时间要求默认选中「今日」；Inbox、Projects、Waiting、Someday 保持不变。
+- **每周回顾卡与每日摘要卡常驻**：仅 `kind === "task"` 的任务提醒保持 10 秒自动收起，`review` 与 `daily` 卡片常驻等待用户处理。
+- **事务提醒弹窗改为「收到」**：事务提醒弹窗按钮由「完成」改为「收到」，点击仅标记 `reminder_done = 1` 并清空 `reminder_time`，不再直接修改事务完成状态。
+
+### 修复
+- **重建提醒时间选择器（TimeWheel）**：替换 Chromium 原生 `datetime-local` 滚轮，改为「原生日期 + 自建双列时/分滚轮浮窗」（单项 32px、可见 5 项、按 `deltaMode` 分档步进、支持到头回绕、键盘 `↑/↓/PgUp/PgDn` 与点击跳转），消除加速度冲过头的问题；保留过去时间校验与清除按钮。
+- **取消完成不清空 `completed_time`**：新增 `clear_completed` 布尔标志贯通 `commands.rs` / `repository.ts` / `tauriRepo.ts` / `memoryRepo.ts` / `useTxStore.ts`，取消勾选时显式将 `completed_time` 置 `NULL`。
+- **「具体日期」语义漏洞**：`normalizeDeadline` 中空日期的 `date` 退回 `none`，选为明天时自动归一为 `tomorrow` 并保留锚点日期。
+- **杂项清理**：`db.rs::init` 锁改为毒化容错；删除 `ShortcutsModal.tsx` 中已失效的 `6 → Habits` 提示；移除 `clock.ts` 未引用的 `TASK_SLOTS` 导出；补齐 `schema.sql` 注释中的 `tomorrow` / `next_week`。
+
+### 工程
+- 新增：`src-tauri/src/backup.rs`、`src-tauri/src/log.rs`、`src/components/ErrorBoundary.tsx`、`src/components/TimeWheel.tsx`、`Materials/plans/audit-1.1.10-codebase.md`（只读结构审计报告）。
+- 调整：`src-tauri/src/db.rs`、`src-tauri/src/lib.rs`、`src-tauri/src/commands.rs`、`src-tauri/src/schema.sql`、`src/types/transaction.ts`、`src/data/{repository,tauriRepo,memoryRepo}.ts`、`src/store/useTxStore.ts`、`src/reminder/ReminderApp.tsx`、`src/components/{AddModal,ShortcutsModal,TransactionForm}.tsx`、`src/utils/clock.ts`、`src/main.tsx`、`src/styles/index.css`。
+- 测试：前端 `vitest` 新增 4 项（`normalizeDeadline` 3 项 + `clear_completed` 1 项），共 140 项全绿；Rust `db.rs` 新增 2 项 `open_in_memory` 迁移单测。
+- 版本号同步更新至 `1.1.10`。
+
+### 已知限制
+- **历史「已取消完成但残留 `completed_time`」的数据不做自动清洗**：无法区分用户本意，仅从本版起确保取消完成不再写入残留时间。
+- 每日备份固定存于 `%APPDATA%\com.nowtree.app\backups\`，暂不支持自定义备份路径（如同步盘）。
+
+---
+
 ## 1.1.9（2026-11-16）
 
 本次是一次**提醒弹窗改版 + 视觉修复**：弹窗四周恒为纯黑的边、卡片圆角的黑角都修掉了，卡片圆角换成连续曲率的苹果风格 squircle，窗口圆角交给 DWM 系统圆角（抗锯齿）；同时把「一个窗口装多张卡」改造成 **一卡一窗口**、多窗口纵向排列。零数据库迁移，不动表结构。
