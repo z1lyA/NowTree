@@ -16,6 +16,10 @@ interface ModalProps {
   // 是否允许点遮罩关闭；默认 false（1.1.6 起），只有「没有输入内容、误关也无所谓」的
   // 弹窗才建议显式打开。
   closeOnMask?: boolean;
+  // 1.1.11：允许大弹窗（如 HistoryModal）覆盖容器尺寸，以及在标题栏补充徽章/操作按钮。
+  className?: string;
+  titleExtra?: ReactNode;
+  headerActions?: ReactNode;
 }
 
 export default function Modal({
@@ -25,6 +29,9 @@ export default function Modal({
   onKeyDown,
   closeOnEsc = true,
   closeOnMask = false,
+  className,
+  titleExtra,
+  headerActions,
 }: ModalProps) {
   // 0.1.13：Esc 关闭当前弹窗（编辑 / 新增 / 整理 / 快捷键 / 回收站等）。
   // 批量转换模式下，ConvertModal 的 onClose 即「中断批量」，故 Esc 也会正确中断。
@@ -51,7 +58,7 @@ export default function Modal({
       }}
     >
       <div
-        className="modal"
+        className={className ? `modal ${className}` : "modal"}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           // 0.1.20：弹窗打开时，键盘事件不冒泡到 window。
@@ -62,10 +69,16 @@ export default function Modal({
         }}
       >
         <div className="modal-head">
-          <h3>{title}</h3>
-          <button className="modal-close" onClick={onClose} aria-label="关闭">
-            ×
-          </button>
+          <div className="modal-head-left">
+            <h3>{title}</h3>
+            {titleExtra}
+          </div>
+          <div className="modal-head-right">
+            {headerActions}
+            <button className="modal-close" onClick={onClose} aria-label="关闭">
+              ×
+            </button>
+          </div>
         </div>
         <div className="modal-body" onKeyDown={onKeyDown}>
           {children}

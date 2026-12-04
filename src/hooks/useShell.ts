@@ -18,7 +18,7 @@ export interface UseShellDeps {
   showToast: (msg: string) => void;
   loadActive: () => void | Promise<void>;
   loadInbox: () => void | Promise<void>;
-  loadTrash: () => void | Promise<void>;
+  loadHistory: () => void | Promise<void>;
   isDev: boolean;
   setDataOpen: (v: boolean) => void;
   /** 关闭确认弹出前，先收起其他覆盖层（如每日启动弹窗），保证关闭确认框始终置顶 */
@@ -48,7 +48,7 @@ export interface UseShellReturn {
 }
 
 export function useShell(deps: UseShellDeps): UseShellReturn {
-  const { showToast, loadActive, loadInbox, loadTrash, isDev, setDataOpen, dismissOverlays } = deps;
+  const { showToast, loadActive, loadInbox, loadHistory, isDev, setDataOpen, dismissOverlays } = deps;
   const [autostart, setAutostart] = useState(false);
   const [checkSoundOn, setCheckSoundOn] = useState(true);
   const [importMeta, setImportMeta] = useState<BackupMeta | null>(null);
@@ -162,7 +162,7 @@ export function useShell(deps: UseShellDeps): UseShellReturn {
     if (!importMeta) return;
     try {
       const res = await invoke<{ count: number }>("import_data", { path: importMeta.path });
-      await Promise.all([loadActive(), loadInbox(), loadTrash()]);
+      await Promise.all([loadActive(), loadInbox(), loadHistory()]);
       showToast(`成功导入 ${res.count} 条事务`);
     } catch (e) {
       showToast("导入失败：" + (e instanceof Error ? e.message : String(e)));
@@ -173,7 +173,7 @@ export function useShell(deps: UseShellDeps): UseShellReturn {
   async function confirmReset() {
     try {
       await invoke("reset_all_data");
-      await Promise.all([loadActive(), loadInbox(), loadTrash()]);
+      await Promise.all([loadActive(), loadInbox(), loadHistory()]);
       showToast("已清空所有数据");
     } catch (e) {
       showToast("清空失败：" + (e as Error).message);

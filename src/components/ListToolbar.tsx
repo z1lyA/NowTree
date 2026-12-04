@@ -91,12 +91,12 @@ export default function ListToolbar({
     <div className="list-toolbar">
       {showClean && (
         <button
-          className="btn-ghost tb-btn"
+          className="btn-ghost tb-btn tb-btn-archive"
           onClick={onClean}
           disabled={cleanDisabled}
-          title={cleanDisabled ? "没有已完成的事务，无需清理" : "清理所有已完成事务，可在提示条里撤销"}
+          title={cleanDisabled ? "没有可归档的已完成事务" : "将已完成事务移入历史，可在提示条里撤销"}
         >
-          一键清理
+          归档
         </button>
       )}
 

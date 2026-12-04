@@ -60,6 +60,7 @@ export default function SettingsModal({
       title="设置"
       onClose={onClose}
       closeOnEsc={!slotBoundsOpen && !weeklyReviewOpen && !personalizationOpen}
+      closeOnMask={!slotBoundsOpen && !weeklyReviewOpen && !personalizationOpen}
     >
       <p className="muted shortcut-tip">
         所有开关类设置集中于此，点击右侧开关即可实时切换。

@@ -226,12 +226,9 @@ export default function ReminderApp() {
     });
   }
 
-  // 每日摘要「开始今天」：打开主窗口
-  function startToday() {
-    void runCardAction(async () => {
-      await invoke("show_main_window");
-      closeCard();
-    });
+  // 每日摘要「收到」：仅关闭本弹窗，不再自动拉起主窗口（1.1.11）
+  function acknowledgeDaily() {
+    closeCard();
   }
 
   // 没有卡片时不渲染内容（窗口由 Rust 隐藏，这里只是避免闪空壳）。
@@ -328,9 +325,9 @@ export default function ReminderApp() {
                 type="button"
                 className="btn-primary"
                 disabled={busy}
-                onClick={() => startToday()}
+                onClick={() => acknowledgeDaily()}
               >
-                {card.slot === "rest" ? "知道了" : "开始今天"}
+                {card.slot === "rest" ? "知道了" : "收到"}
               </button>
             )}
           </div>

@@ -17,7 +17,7 @@ const OPTIONS: { mode: ThemeMode; label: string; hint: string }[] = [
 
 export default function ThemeModal({ theme, onChoose, onClose }: ThemeModalProps) {
   return (
-    <Modal title="主题" onClose={onClose}>
+    <Modal title="主题" onClose={onClose} closeOnMask>
       <p className="muted shortcut-tip">选择外观主题，设置会立即生效并自动记忆。</p>
       <div className="theme-grid">
         {OPTIONS.map((o) => (

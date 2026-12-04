@@ -78,42 +78,55 @@ export function parentDoneRatioOf(p: Transaction, items: Transaction[]): number 
   return kids.filter((k) => k.status === "completed").length / kids.length;
 }
 
-// A（1.1.3）：父事务改类别离开 Project 时，收集其全部后代 id（不含父自身，含任意层级），
-// 用于整棵子树软删进回收站。excludeIds 用于批量移动：排除「同样被选中、要被移动」的后代，
-// 使其不被释放、而是随父一起改类别（避免把也选中的子项误删）。
-export function collectReleaseIds(
+// 1.1.11：Project 视图「归档」候选计算：
+// 规则：只归档「整体已完成（status === 'completed'）」的顶层 Project 及其全部子任务；
+// 不单独归档未完结 Project 下的零散已完成子任务。
+export function collectCompletedProjectArchiveIds(
   items: Transaction[],
-  parentId: number,
-  excludeIds?: number[],
+  topProjects: Transaction[],
 ): number[] {
-  const all = collectSubtreeIds(items, parentId);
-  if (!excludeIds || excludeIds.length === 0) return all;
-  const ex = new Set(excludeIds);
-  return all.filter((id) => !ex.has(id));
-}
-
-// 1.1.6：一键清理 / 批量删除改成「点了就删 + toast 撤销」，撤销走 restoreMany。
-// 软删会向下级联后代，但 restore 不级联，所以必须**删除前**把「根 + 整棵子树」记下来
-// （删完再算，active 里已经找不到那些后代的 parent_id 关系了）。
-// 传两个集合：inbox 事务只存在于 store.inbox，不在 active 里；Inbox 虽无子项，
-// 合并查找是为了「根 id 一定在结果里」这件事不依赖调用方选哪个池子。
-export function collectUndoIds(items: Transaction[], rootIds: number[]): number[] {
   const out = new Set<number>();
-  for (const id of rootIds) {
-    out.add(id);
-    for (const d of collectSubtreeIds(items, id)) out.add(d);
+  for (const p of topProjects) {
+    if (p.status === "completed") {
+      out.add(p.id);
+      for (const kidId of collectSubtreeIds(items, p.id)) {
+        out.add(kidId);
+      }
+    }
   }
   return [...out];
 }
 
-// A（1.1.3）：回收站「恢复」护栏——Project 子事务若其所属父事务不在 active（已删 / 已不再是
-// Project），单独恢复会变成「孤儿」（子事务只在 Project 视图渲染），应拦截，提示先恢复父事务。
-// 返回 true 表示允许单独恢复；false 表示需先恢复所属的 Project 父事务。
-export function canRestoreChild(t: Transaction, active: Transaction[]): boolean {
-  if (t.parent_id == null) return true; // 顶层事务，随意恢复
-  const parent = active.find((p) => p.id === t.parent_id);
-  // 父不存在 / 已软删 / 已不是 Project → 不允许单独恢复子项
-  return !!parent && parent.category === "project" && !parent.deleted;
+// 1.1.11：合并多组被删快照（按 id 去重，保持父在前、子在后的插入顺序）。
+export function mergeSnapshotsForRestore(groups: Transaction[][]): Transaction[] {
+  const map = new Map<number, Transaction>();
+  for (const g of groups) {
+    for (const row of g) {
+      if (!map.has(row.id)) map.set(row.id, row);
+    }
+  }
+  const all = [...map.values()];
+  // 拓扑排序：先插无父或父不在本批的，再插子项，确保外键顺序安全
+  const out: Transaction[] = [];
+  const placed = new Set<number>();
+  const remaining = new Map(all.map((t) => [t.id, t]));
+  while (remaining.size > 0) {
+    let progressed = false;
+    for (const [id, tx] of remaining) {
+      if (tx.parent_id == null || !remaining.has(tx.parent_id) || placed.has(tx.parent_id)) {
+        out.push(tx);
+        placed.add(id);
+        remaining.delete(id);
+        progressed = true;
+      }
+    }
+    if (!progressed) {
+      // 极端环状脏数据兜底，避免死循环
+      for (const tx of remaining.values()) out.push(tx);
+      break;
+    }
+  }
+  return out;
 }
 
 // ── 1.1.4 新增：编辑弹窗「改为 Project 并选择父事务」 ────────────────

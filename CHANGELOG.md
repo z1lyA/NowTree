@@ -4,6 +4,36 @@
 
 ---
 
+## 1.1.11（2026-12-04）
+
+本次是**留存版本**：从界面取消「回收站」，改为只读「历史」大弹窗与年表导出；「一键清理」升级为「归档」，完成记录不再丢失；所有删除改为物理删除 + 5 秒快照撤销条，并补齐 Project 子任务完成联动。
+
+### 新功能
+- **只读「历史」大弹窗**：取代 ☰ 菜单中的「回收站」，打开时不打断当前工作视图；展示全部已完成记录（含未归档），按天分组（最新在上，日标题「M 月 D 日 · N 件」），每条显示「HH:mm + 标题 + 类别名」（Project 子任务统一显示 `Project`）。
+- **历史筛选与年表导出**：支持标题模糊搜索、最近 30 天 / 今年范围切换、「包含习惯」开关（默认关，持久化至 `localStorage`，与 1.4.0 统计共享设置），以及「导出年表」按钮（按月份分节生成 `- MM-DD · HH:mm · 标题` 的 Markdown 文件）。
+- **「一键清理」改名为「归档」**：写入 `archived_at` 将已完成任务移出工作视图但完整留存于历史；撤销条文案更新为「已归档 N 项 · 撤销」。
+- **Project 子任务完成即时联动与整项目归档**：勾完 Project 最后一个子任务时，父项目自动标为已完成；取消勾选任意子任务时，父项目退回进行中。Project 视图归档仅归档整体已完成的整个项目；Next 视图归档对已勾完的项目子任务仅移出 Next，不拆散原项目。
+
+### 优化
+- **删除改为物理删除 + 分级确认 + 5 秒快照撤销**：无子树单条任务（行内 / 编辑弹窗 / 拖到垃圾桶）一点即删并弹出 5 秒撤销条；带子树的 Project（单条或批量删除连带子任务时）弹一次确认「连同 N 个子任务一起删除？」后物理删除整棵子树 + 5 秒撤销条；其余批量删除直接删除 + 5 秒撤销条。撤销通过单事务按原 `id` 重新插回整棵子树（依赖 SQLite `AUTOINCREMENT` 不复用 id）。
+- **弹窗点遮罩关闭分级统一**：无草稿/即时生效类弹窗（历史 / 快捷键 / 主题 / 数据管理 / 设置）统一支持点遮罩关闭；编辑/新增/整理/确认类弹窗继续禁止点遮罩关闭。
+- **含子树 Project 离开 Project 拦截**：编辑改类别、拖到侧栏或批量移动时，若 Project 下仍有子任务则直接拦截提示，不再静默丢弃子任务。
+- **每日摘要卡（早/午/晚）按钮改为「收到」**：点击仅关闭提醒卡片，不再自动拉起主窗口。
+- **版本化迁移 v3（`SCHEMA_VERSION = 3`）**：`transactions` 新增 `archived_at` 列及 `completed_time` / `archived_at` 索引；升级时自动将老库中「已完成且软删」（原一键清理）抢救为已归档进入历史，未完成的旧回收站记录物理清理并顺手 `VACUUM` 回收空闲页。
+
+### 工程
+- 新增：`src/components/HistoryModal.tsx`、`src/components/DeleteSubtreeModal.tsx`、`src/services/historyService.ts`、`src/services/historyService.test.ts`、`src/utils/historyPrefs.ts`、`src/store/useTxStore.test.ts`。
+- 移除：`src/components/TrashModal.tsx` 及后端废弃回收站命令（`list_deleted` / `restore_transaction` / `purge_transaction` / `empty_trash`）。
+- 调整：`src-tauri/src/{schema.sql,db.rs,models.rs,commands.rs,lib.rs}`、`src/types/transaction.ts`、`src/data/{repository,tauriRepo,memoryRepo}.ts`、`src/services/transactionService.ts`、`src/store/useTxStore.ts`、`src/hooks/{useListActions,useShell}.ts`、`src/components/{common/Modal,ListToolbar,EditModal,GenericListView,NextView,ProjectListView}.tsx`、`src/App.tsx`、`src/styles/index.css`。
+- 测试：前端 `vitest` 共 12 个文件 140 项全绿（新增 `useTxStore.test.ts` 6 项、`historyService.test.ts` 5 项，重构 `memoryRepo.test.ts` 与 `transactionService.test.ts`）；Rust `db.rs` 新增 v3 迁移与外键约束单测共 4 项全绿。
+- 版本号同步更新至 `1.1.11`。
+
+### 已知限制
+- 物理删除超过 5 秒撤销窗口后无法从界面恢复（本地每日自动备份仍作为最终兜底）。
+- 历史弹窗内「包含习惯」开关目前仅识别旧版残留 `category='habit'`，完整习惯记录将在 1.3.0 引入 `repeat_rule` 后接入。
+
+---
+
 ## 1.1.10（2026-12-04）
 
 本次是**地基加固版本**：补齐「每日自动备份 + 版本化迁移 + 本地日志与错误边界」，修掉取消完成不落库、具体日期语义漏洞、提醒滚轮加速度失控与回顾卡误自动收起等一批真实痛点，并为后续 1.3–1.5 扩展表结构做好准备。

@@ -39,7 +39,7 @@ import { showToast } from "../toast";
 import { useNoteExpand } from "../hooks/useNoteExpand";
 import { useSelection } from "../hooks/useSelection";
 import { useListActions } from "../hooks/useListActions";
-import { buildCategoryPatch, canShowInNext, collectSubtreeIds } from "../services/transactionService";
+import { buildCategoryPatch, canShowInNext, mergeSnapshotsForRestore } from "../services/transactionService";
 import ListToolbar from "./ListToolbar";
 import NextToggleButton from "./NextToggleButton";
 
@@ -62,7 +62,7 @@ export default function GenericListView({ mode }: GenericListViewProps) {
     toggleComplete,
     deleteTx,
     reorder,
-    restoreMany,
+    restoreSnapshots,
   } = useTxStore();
 
   const inboxMode = mode === "inbox";
@@ -70,8 +70,6 @@ export default function GenericListView({ mode }: GenericListViewProps) {
   const [editing, setEditing] = useState<Transaction | null>(null);
   const [converting, setConverting] = useState<Transaction | null>(null);
   const [adding, setAdding] = useState(false);
-  // 单条删除二次确认：deletingId 存待确认的事务 id
-  const [deletingId, setDeletingId] = useState<number | null>(null);
   // Inbox 批量转换队列（0.1.13）
   const [batchQueue, setBatchQueue] = useState<Transaction[]>([]);
   const [batchIdx, setBatchIdx] = useState(0);
@@ -114,11 +112,10 @@ export default function GenericListView({ mode }: GenericListViewProps) {
     }
   }, [inboxMode, inbox.length, active.length, loadInbox, loadActive]);
 
-  // 切换 mode 时重置多选 / 待删态
+  // 切换 mode 时重置多选
   useEffect(() => {
     setSelMode(false);
     setSelected(new Set());
-    setDeletingId(null);
   }, [mode, setSelMode, setSelected]);
 
   // 监听全局「快速新增」事件（App 在按 Enter 时派发）
@@ -138,12 +135,20 @@ export default function GenericListView({ mode }: GenericListViewProps) {
     // 选中「已完成」的 id（类别模式：ordered 中已完成的）
     getCompletedIds: () =>
       ordered.filter((t) => t.status === "completed").map((t) => t.id),
-    // 删除方式：inbox 走 removeInbox，类别走 deleteTx
+    // 删除方式：inbox 走 removeInbox，类别走 deleteTx，返回被删快照供撤销
     deleteSelected: inboxMode
-      ? async (ids) => { for (const id of ids) await removeInbox(id); }
-      : async (ids) => { for (const id of ids) await deleteTx(id); },
+      ? async (ids) => {
+          const groups: Transaction[][] = [];
+          for (const id of ids) groups.push(await removeInbox(id));
+          return mergeSnapshotsForRestore(groups);
+        }
+      : async (ids) => {
+          const groups: Transaction[][] = [];
+          for (const id of ids) groups.push(await deleteTx(id));
+          return mergeSnapshotsForRestore(groups);
+        },
   });
-  const { cleanCompleted, batchDelete, moveTo, completedIds } = listActions;
+  const { cleanCompleted, batchDelete, moveTo, cleanCount } = listActions;
   function applySort(m: "priority" | "time" | "completion") {
     const sorted = [...items].sort(
       m === "priority" ? byPriority : m === "completion" ? byCompletion : byTime,
@@ -190,18 +195,33 @@ export default function GenericListView({ mode }: GenericListViewProps) {
 
   const dragTx = dragId != null ? items.find((t) => t.id === dragId) ?? null : null;
 
-  // 1.1.3：拖到垃圾桶删除。Inbox 硬删（removeInbox，无撤销）；类别软删（deleteTx 级联整棵子树）+ 撤销 toast。
+  // 1.1.11：单条删除统一逻辑（行内按钮 & 拖垃圾桶共用）——物理删 + 5 秒快照撤销条。
+  const handleSingleDelete = useCallback(
+    async (id: number) => {
+      const removed = inboxMode ? await removeInbox(id) : await deleteTx(id);
+      if (removed.length === 0) return;
+      showToast("已删除", {
+        label: "撤销",
+        onClick: () => {
+          void (async () => {
+            try {
+              await restoreSnapshots(removed);
+              showToast("已恢复");
+            } catch {
+              showToast("撤销失败，请稍后重试");
+            }
+          })();
+        },
+      });
+    },
+    [inboxMode, removeInbox, deleteTx, restoreSnapshots],
+  );
+
   const handleTrash = useCallback(
     (id: number) => {
-      if (inboxMode) {
-        removeInbox(id);
-        return;
-      }
-      const sub = collectSubtreeIds(active, id);
-      deleteTx(id);
-      showToast("已删除", { label: "撤销", onClick: () => restoreMany([id, ...sub]) });
+      void handleSingleDelete(id);
     },
-    [inboxMode, active, removeInbox, deleteTx, restoreMany],
+    [handleSingleDelete],
   );
 
   const titleText = inboxMode ? "Inbox" : CATEGORY_LABELS[mode as Category];
@@ -220,9 +240,9 @@ export default function GenericListView({ mode }: GenericListViewProps) {
       <ListToolbar
         selMode={selMode}
         selectedCount={selected.size}
-        onToggleSelMode={() => { setDeletingId(null); toggleSelMode(); }}
+        onToggleSelMode={toggleSelMode}
         showClean={!inboxMode}
-        cleanDisabled={completedIds.length === 0}
+        cleanDisabled={cleanCount === 0}
         onClean={cleanCompleted}
         showSort={!inboxMode}
         onSort={applySort}
@@ -236,7 +256,7 @@ export default function GenericListView({ mode }: GenericListViewProps) {
             <>
               <button
                 className="btn-ghost tb-btn"
-                onClick={() => { setDeletingId(null); startBatch(); }}
+                onClick={startBatch}
                 disabled={inbox.length === 0}
                 title={inbox.length === 0 ? "Inbox 为空" : "依次把每条灵感整理为正式事务"}
               >
@@ -316,9 +336,7 @@ export default function GenericListView({ mode }: GenericListViewProps) {
                 onToggleSelect={() => toggleSel(t.id)}
                 done={t.status === "completed"}
                 onToggleDone={() => {
-                  const wasDone = t.status === "completed";
                   toggleComplete(t.id);
-                  if (wasDone && deletingId === t.id) setDeletingId(null);
                 }}
               />
               <TxMain
@@ -331,44 +349,30 @@ export default function GenericListView({ mode }: GenericListViewProps) {
               {!selMode && (!inboxMode || batchQueue.length === 0) && (
                 <div className="tx-actions">
                   {inboxMode && (
-                    <button className="btn-ghost" onClick={() => { setDeletingId(null); setConverting(t); }}>
+                    <button className="btn-ghost" onClick={() => setConverting(t)}>
                       整理
                     </button>
                   )}
                   {!inboxMode && canShowInNext(mode) && (
-                    <NextToggleButton t={t} onBeforeToggle={() => setDeletingId(null)} />
+                    <NextToggleButton t={t} />
                   )}
-                  <button className="btn-ghost" onClick={() => { setDeletingId(null); setEditing(t); }}>
+                  <button className="btn-ghost" onClick={() => setEditing(t)}>
                     编辑
                   </button>
                   {inboxMode ? (
                     <button
-                      className={"btn-ghost" + (deletingId === t.id ? " btn-danger" : "")}
-                      onClick={() => {
-                        if (deletingId === t.id) {
-                          removeInbox(t.id);
-                          setDeletingId(null);
-                        } else {
-                          setDeletingId(t.id);
-                        }
-                      }}
+                      className="btn-ghost"
+                      onClick={() => void handleSingleDelete(t.id)}
                     >
-                      {deletingId === t.id ? "确认删除？" : "删除"}
+                      删除
                     </button>
                   ) : (
                     t.status === "completed" && (
                       <button
-                        className={"btn-danger" + (deletingId === t.id ? " on" : "")}
-                        onClick={() => {
-                          if (deletingId === t.id) {
-                            deleteTx(t.id);
-                            setDeletingId(null);
-                          } else {
-                            setDeletingId(t.id);
-                          }
-                        }}
+                        className="btn-danger"
+                        onClick={() => void handleSingleDelete(t.id)}
                       >
-                        {deletingId === t.id ? "确认删除？" : "删除"}
+                        删除
                       </button>
                     )
                   )}
@@ -403,7 +407,7 @@ export default function GenericListView({ mode }: GenericListViewProps) {
 
       <Fab
         label={inboxMode ? "新增 Inbox 记录" : `在「${CATEGORY_LABELS[mode as Category]}」直接新增事务`}
-        onClick={() => { setDeletingId(null); setAdding(true); }}
+        onClick={() => setAdding(true)}
       />
       {adding && <AddModal category={mode} onClose={() => setAdding(false)} />}
 

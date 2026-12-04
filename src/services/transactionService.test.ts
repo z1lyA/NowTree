@@ -1,5 +1,16 @@
 import { describe, it, expect } from "vitest";
-import { buildCategoryPatch, canShowInNext, sourceText, collectReleaseIds, collectUndoIds, canRestoreChild, nextTogglePatch, parentCandidates, attachToParentPatch, txSnapshotOf, isSameSnapshot } from "./transactionService";
+import {
+  buildCategoryPatch,
+  canShowInNext,
+  sourceText,
+  collectCompletedProjectArchiveIds,
+  mergeSnapshotsForRestore,
+  nextTogglePatch,
+  parentCandidates,
+  attachToParentPatch,
+  txSnapshotOf,
+  isSameSnapshot,
+} from "./transactionService";
 import type { TxSnapshot } from "./transactionService";
 import type { Transaction } from "../types/transaction";
 
@@ -26,6 +37,7 @@ function mk(p: Partial<Transaction>): Transaction {
     sync_id: null,
     deleted_at: null,
     wait_auto_next: false,
+    archived_at: null,
     ...p,
   };
 }
@@ -101,46 +113,30 @@ describe("sourceText", () => {
   });
 });
 
-describe("collectReleaseIds (A/1.1.3)", () => {
-  // 树：P(1) → C1(2)→G1(3)、C2(4)
-  const items: Transaction[] = [
-    mk({ id: 1, category: "project", parent_id: null }),
-    mk({ id: 2, category: "next_action", parent_id: 1 }),
-    mk({ id: 3, category: "next_action", parent_id: 2 }),
-    mk({ id: 4, category: "next_action", parent_id: 1 }),
-  ];
-  it("收集整棵后代子树（不含父自身，含任意层级）", () => {
-    const ids = collectReleaseIds(items, 1).sort((a, b) => a - b);
-    expect(ids).toStrictEqual([2, 3, 4]);
-  });
-  it("排除 excludeIds 中的后代（批量移动时同样被选中的子项）", () => {
-    const ids = collectReleaseIds(items, 1, [2, 4]).sort((a, b) => a - b);
-    expect(ids).toStrictEqual([3]);
-  });
-  it("父自身永不在释放列表", () => {
-    expect(collectReleaseIds(items, 1)).not.toContain(1);
+describe("collectCompletedProjectArchiveIds (1.1.11 整项目归档)", () => {
+  it("只归档已完成的顶层 Project 及其全部子任务，不归档未完结 Project 的已完成子任务", () => {
+    const pDone = mk({ id: 1, category: "project", status: "completed" });
+    const pDoneChild = mk({ id: 2, parent_id: 1, status: "completed" });
+    const pActive = mk({ id: 3, category: "project", status: "active" });
+    const pActiveDoneChild = mk({ id: 4, parent_id: 3, status: "completed" });
+    const pActiveOpenChild = mk({ id: 5, parent_id: 3, status: "active" });
+    const pEmptyDone = mk({ id: 6, category: "project", status: "completed" });
+    const items = [pDone, pDoneChild, pActive, pActiveDoneChild, pActiveOpenChild, pEmptyDone];
+
+    const ids = collectCompletedProjectArchiveIds(items, [pDone, pActive, pEmptyDone]).sort(
+      (a, b) => a - b,
+    );
+    expect(ids).toEqual([1, 2, 6]);
   });
 });
 
-describe("canRestoreChild (A/1.1.3 回收站恢复护栏)", () => {
-  const parent = mk({ id: 1, category: "project", parent_id: null });
-  const child = mk({ id: 2, category: "next_action", parent_id: 1 });
-  it("顶层事务（无父）→ 允许恢复", () => {
-    expect(canRestoreChild(mk({ id: 9, parent_id: null }), [parent])).toBe(true);
-  });
-  it("子事务的父仍在 active 且为 Project → 允许单独恢复", () => {
-    expect(canRestoreChild(child, [parent])).toBe(true);
-  });
-  it("子事务的父已软删（不在 active）→ 拦截", () => {
-    const deletedParent = { ...parent, deleted: true };
-    expect(canRestoreChild(child, [deletedParent])).toBe(false);
-  });
-  it("子事务的父已不再是 Project（被改去其它类别）→ 拦截", () => {
-    const exProject = { ...parent, category: "next_action" as const };
-    expect(canRestoreChild(child, [exProject])).toBe(false);
-  });
-  it("子事务的父根本不在 active（已彻底删除）→ 拦截", () => {
-    expect(canRestoreChild(child, [])).toBe(false);
+describe("mergeSnapshotsForRestore (1.1.11 撤销快照拓扑排序)", () => {
+  it("去重并保证父在前、子在后", () => {
+    const parent = mk({ id: 10, category: "project", parent_id: null });
+    const child = mk({ id: 11, parent_id: 10 });
+    const grand = mk({ id: 12, parent_id: 11 });
+    const ordered = mergeSnapshotsForRestore([[grand, child], [parent, child]]);
+    expect(ordered.map((t) => t.id)).toEqual([10, 11, 12]);
   });
 });
 
@@ -214,35 +210,5 @@ describe("isSameSnapshot (编辑保存改动检测)", () => {
   ];
   it.each(mutations)("%s 改动 → false", (_key, patch) => {
     expect(isSameSnapshot(base, { ...base, ...patch })).toBe(false);
-  });
-});
-
-// 1.1.6：一键清理 / 批量删除点了就删，撤销靠删除前记下的「根 + 整棵子树」。
-describe("collectUndoIds", () => {
-  it("根 id 连同全部后代一起收集（含孙辈，任意层级）", () => {
-    const items = [
-      mk({ id: 1, category: "project" }),
-      mk({ id: 2, parent_id: 1 }),
-      mk({ id: 3, parent_id: 2 }),
-      mk({ id: 4, parent_id: 1 }),
-      mk({ id: 9 }),
-    ];
-    expect(collectUndoIds(items, [1]).sort()).toEqual([1, 2, 3, 4]);
-  });
-  it("多个根有重叠时去重，且不会把无关事务带进来", () => {
-    const items = [
-      mk({ id: 1, category: "project" }),
-      mk({ id: 2, parent_id: 1 }),
-      mk({ id: 3, parent_id: 2 }),
-      mk({ id: 9 }),
-    ];
-    expect(collectUndoIds(items, [1, 2]).sort()).toEqual([1, 2, 3]);
-  });
-  it("Inbox 事务没有子项：只返回自身（由调用方把 inbox 与 active 一起传入）", () => {
-    const items = [mk({ id: 7, status: "inbox", category: null })];
-    expect(collectUndoIds(items, [7])).toEqual([7]);
-  });
-  it("空选择 → 空数组（点清理但已完成列表为空时不制造空撤销）", () => {
-    expect(collectUndoIds([], [])).toEqual([]);
   });
 });

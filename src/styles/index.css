@@ -439,6 +439,17 @@ body { margin: 0; background: var(--bg); color: var(--text); }
 .dropdown-toggle { min-width: 64px; }
 /* 主工具按钮（排序 / 多选）等宽，避免一长一短 */
 .tb-btn { min-width: 72px; text-align: center; }
+/* 1.1.11：有可归档项时「归档」按钮主题色高亮，无项时保持灰态禁用 */
+.tb-btn-archive:not(:disabled) {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.tb-btn-archive:not(:disabled):hover {
+  color: #08130d;
+  background: var(--accent);
+  border-color: var(--accent);
+}
 /* 多选后出现的批量功能：用边框框成一组，视觉上与主工具按钮分离 */
 .batch-bar {
   display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
@@ -923,4 +934,140 @@ body.dragging-active .dropdown-menu {
   height: 100%;
   background: var(--accent);
   transition: width .15s linear;
+}
+
+/* ===== 1.1.11：历史大弹窗（只读） ===== */
+.modal-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.modal-head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.modal.modal-history {
+  width: min(760px, 90vw);
+  max-width: min(760px, 90vw);
+  height: min(600px, 84vh);
+  max-height: 84vh;
+  display: flex;
+  flex-direction: column;
+}
+.modal.modal-history .modal-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 12px;
+  overflow: hidden;
+}
+.history-export-btn {
+  padding: 5px 12px;
+  font-size: 12px;
+}
+.history-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.history-search {
+  flex: 1;
+  min-width: 180px;
+  padding: 7px 11px;
+  font-size: 13px;
+}
+.history-seg {
+  display: inline-flex;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 2px;
+}
+.history-seg-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  padding: 5px 11px;
+  border-radius: 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.history-seg-btn.active {
+  background: var(--bg-elev);
+  color: var(--text);
+  font-weight: 600;
+}
+.history-habit-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+}
+.history-habit-toggle input {
+  width: auto;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.history-panel {
+  flex: 1;
+  min-height: 0;
+  margin-top: 0;
+}
+.history-day + .history-day {
+  margin-top: 18px;
+}
+.history-day-head {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding: 0 4px 7px;
+}
+.history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.history-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 9px 13px;
+}
+.history-time {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+  width: 38px;
+}
+.history-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.history-cat {
+  font-size: 12px;
+  color: var(--text-muted);
+  flex-shrink: 0;
 }

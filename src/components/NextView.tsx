@@ -35,7 +35,7 @@ import {
   exitDragVisuals,
   isBeyondThreshold,
 } from "../hooks/dragUtils";
-import { collectSubtreeIds } from "../services/transactionService";
+import { mergeSnapshotsForRestore } from "../services/transactionService";
 
 const SLOTS: TimeSlot[] = ["morning", "noon", "evening"];
 
@@ -49,7 +49,7 @@ export default function NextView({
   openSlot: TimeSlot | null;
   setOpenSlot: (s: TimeSlot | null) => void;
 }) {
-  const { active, loadActive, updateTx, toggleComplete, deleteTx, reorder, restoreMany } = useTxStore();
+  const { active, loadActive, updateTx, toggleComplete, deleteTx, reorder, restoreSnapshots } = useTxStore();
   const [editing, setEditing] = useState<Transaction | null>(null);
   const [adding, setAdding] = useState(false);
   const { expandedNoteId, setExpandedNoteId, containerRef } = useNoteExpand();
@@ -129,11 +129,18 @@ export default function NextView({
     setSelected,
     selMode,
     setSelMode,
+    // 1.1.11（Q9）：顶层已完成项真正写 archived_at 归档；Project 子任务仅撤出 Next，不单独归档
     getCompletedIds: () =>
-      ordered.filter((t) => t.status === "completed").map((t) => t.id),
-    deleteSelected: async (ids) => { for (const id of ids) await deleteTx(id); },
+      ordered.filter((t) => t.status === "completed" && t.parent_id === null).map((t) => t.id),
+    getDemoteFromNextIds: () =>
+      ordered.filter((t) => t.status === "completed" && t.parent_id !== null).map((t) => t.id),
+    deleteSelected: async (ids) => {
+      const groups: Transaction[][] = [];
+      for (const id of ids) groups.push(await deleteTx(id));
+      return mergeSnapshotsForRestore(groups);
+    },
   });
-  const { cleanCompleted, batchDelete, moveTo, completedIds } = listActions;
+  const { cleanCompleted, batchDelete, moveTo, cleanCount } = listActions;
   function applySort(mode: "priority" | "time" | "completion") {
     const sorted = [...items].sort(
       mode === "priority" ? byPriority : mode === "completion" ? byCompletion : byTime,
@@ -156,14 +163,28 @@ export default function NextView({
     toggleSelMode();
   }
 
-  // 1.1.3：拖到垃圾桶删除。Next 永非 Inbox，故走软删（deleteTx 级联整棵子树）+ 撤销 toast。
+  // 1.1.11：拖到垃圾桶物理删 + 5 秒快照撤销条（Next 项均无子树）
   const handleTrash = useCallback(
     (id: number) => {
-      const sub = collectSubtreeIds(active, id);
-      deleteTx(id);
-      showToast("已删除", { label: "撤销", onClick: () => restoreMany([id, ...sub]) });
+      void (async () => {
+        const removed = await deleteTx(id);
+        if (removed.length === 0) return;
+        showToast("已删除", {
+          label: "撤销",
+          onClick: () => {
+            void (async () => {
+              try {
+                await restoreSnapshots(removed);
+                showToast("已恢复");
+              } catch {
+                showToast("撤销失败，请稍后重试");
+              }
+            })();
+          },
+        });
+      })();
     },
-    [active, deleteTx, restoreMany],
+    [deleteTx, restoreSnapshots],
   );
 
   // 1.1.2：Next 行内不再放「展示在 Next」开关——该开关已移到「编辑」弹窗内（与 Waiting/Someday 同款）。
@@ -589,7 +610,7 @@ export default function NextView({
         selMode={selMode}
         selectedCount={selected.size}
         onToggleSelMode={toggleSelModeLocal}
-        cleanDisabled={completedIds.length === 0}
+        cleanDisabled={cleanCount === 0}
         onClean={cleanCompleted}
         onSort={applySort}
         onMove={moveTo}

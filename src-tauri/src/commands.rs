@@ -53,10 +53,13 @@ pub struct PatchInput {
     pub clear_note: Option<bool>,
     // 清空完成时间：传 true 时把 completed_time 置 NULL（与 clear_note 同一范式）。
     pub clear_completed: Option<bool>,
+    // 清空归档时间：传 true 时把 archived_at 置 NULL（撤销归档）。
+    pub clear_archived: Option<bool>,
     pub time_slot: Option<String>,
     pub show_in_next: Option<i64>,
     pub order_index: Option<i64>,
     pub completed_time: Option<String>,
+    pub archived_at: Option<String>,
     pub reminder_time: Option<String>,
     pub reminder_done: Option<i64>,
     pub wait_auto_next: Option<i64>,
@@ -78,7 +81,7 @@ pub struct ConvertInput {
 const SELECT_COLS: &str = "id, title, note, category, status, deadline_type, \
 deadline_date, priority, created_time, completed_time, updated_time, \
 parent_id, show_in_next, deleted, order_index, reminder_time, reminder_done, time_slot, \
-sync_id, deleted_at, wait_auto_next";
+sync_id, deleted_at, wait_auto_next, archived_at";
 
 fn row_to_tx(row: &rusqlite::Row) -> Transaction {
     Transaction {
@@ -103,6 +106,7 @@ fn row_to_tx(row: &rusqlite::Row) -> Transaction {
         sync_id: row.get(18).unwrap(),
         deleted_at: row.get(19).unwrap(),
         wait_auto_next: row.get(20).unwrap(),
+        archived_at: row.get(21).unwrap(),
     }
 }
 
@@ -124,7 +128,10 @@ pub fn list_transactions(
     query: Option<TransactionQuery>,
 ) -> Result<Vec<Transaction>, String> {
     let conn = state.0.lock().unwrap_or_else(|e| e.into_inner());
-    let mut sql = format!("SELECT {SELECT_COLS} FROM transactions WHERE deleted = 0");
+    // 1.1.11：工作视图只返回未删除且未归档（archived_at IS NULL）的事务。
+    let mut sql = format!(
+        "SELECT {SELECT_COLS} FROM transactions WHERE deleted = 0 AND archived_at IS NULL"
+    );
     let mut conds: Vec<String> = Vec::new();
     let q = query.unwrap_or(TransactionQuery {
         status: None,
@@ -290,6 +297,11 @@ pub fn update_transaction(
     } else if let Some(v) = patch.completed_time {
         add!("completed_time", v);
     }
+    if let Some(true) = patch.clear_archived {
+        add!("archived_at", Option::<String>::None);
+    } else if let Some(v) = patch.archived_at {
+        add!("archived_at", v);
+    }
     if let Some(true) = patch.clear_reminder {
         add!("reminder_time", Option::<String>::None);
     } else if let Some(v) = patch.reminder_time {
@@ -314,26 +326,228 @@ pub fn update_transaction(
     get_by_id(&conn, id)
 }
 
-// 软删除（连带子树）
+// 内部可测试实现：在给定 SQLite 连接上物理删除整棵子树并返回删除前快照（父在前子在后）。
+fn delete_subtree_in_conn(conn: &Connection, id: i64) -> Result<Vec<Transaction>, String> {
+    conn.execute_batch("BEGIN IMMEDIATE").map_err(|e| e.to_string())?;
+
+    let snapshots: Result<Vec<Transaction>, String> = (|| {
+        // 注意：CTE 列名用 sub_id 而非 id，避免与 SELECT_COLS 中的裸 id 列冲突（ambiguous column name: id）。
+        let mut stmt = conn
+            .prepare(&format!(
+                r#"WITH RECURSIVE sub(sub_id, depth) AS (
+                    SELECT id, 0 FROM transactions WHERE id = ?1
+                    UNION ALL
+                    SELECT t.id, sub.depth + 1 FROM transactions t JOIN sub ON t.parent_id = sub.sub_id
+                )
+                SELECT {SELECT_COLS} FROM transactions
+                JOIN sub ON transactions.id = sub.sub_id
+                ORDER BY sub.depth ASC, transactions.id ASC"#
+            ))
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![id], |row| Ok(row_to_tx(row)))
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    })();
+
+    let snapshots = match snapshots {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = conn.execute_batch("ROLLBACK");
+            return Err(e);
+        }
+    };
+
+    if !snapshots.is_empty() {
+        // 先按已查出的 snapshots id 解除子树内 parent_id 引用，再逐条物理删除，
+        // 避免 PRAGMA foreign_keys = ON 时删除父子树触发外键约束错误，且不依赖二次递归 CTE。
+        for tx in &snapshots {
+            if let Err(e) = conn.execute(
+                "UPDATE transactions SET parent_id = NULL WHERE id = ?1",
+                params![tx.id],
+            ) {
+                let _ = conn.execute_batch("ROLLBACK");
+                return Err(e.to_string());
+            }
+        }
+        for tx in &snapshots {
+            if let Err(e) = conn.execute("DELETE FROM transactions WHERE id = ?1", params![tx.id])
+            {
+                let _ = conn.execute_batch("ROLLBACK");
+                return Err(e.to_string());
+            }
+        }
+    }
+
+    if let Err(e) = conn.execute_batch("COMMIT") {
+        let _ = conn.execute_batch("ROLLBACK");
+        return Err(e.to_string());
+    }
+    Ok(snapshots)
+}
+
+// 1.1.11：物理删除（连带整棵子树，含已归档后代）。
+// 删除前先用递归 CTE 按层级由浅入深查出完整快照返回给前端，供 5 秒撤销条按原 id 重插恢复。
 #[tauri::command]
-pub fn delete_transaction(state: State<Db>, id: i64) -> Result<(), String> {
+pub fn delete_transaction(state: State<Db>, id: i64) -> Result<Vec<Transaction>, String> {
+    let conn = state.0.lock().unwrap_or_else(|e| e.into_inner());
+    delete_subtree_in_conn(&conn, id)
+}
+
+// 1.1.11：撤销物理删除——将快照按原 id 重新插回 SQLite（AUTOINCREMENT 保证原 id 不被复用）。
+// 前端已按父在前子在后排序；单事务原子写回，保留全部原始时间戳与父子关系。
+#[tauri::command]
+pub fn restore_snapshots(state: State<Db>, rows: Vec<ImportRow>) -> Result<(), String> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let conn = state.0.lock().unwrap_or_else(|e| e.into_inner());
+    conn.execute_batch("BEGIN IMMEDIATE").map_err(|e| e.to_string())?;
+    for r in &rows {
+        if let Err(e) = conn.execute(
+            "INSERT OR REPLACE INTO transactions \
+             (id, title, note, category, status, deadline_type, deadline_date, priority, \
+              created_time, completed_time, updated_time, parent_id, show_in_next, deleted, \
+              order_index, reminder_time, reminder_done, time_slot, sync_id, deleted_at, \
+              wait_auto_next, archived_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
+            params![
+                r.id,
+                r.title,
+                r.note,
+                r.category,
+                r.status,
+                r.deadline_type,
+                r.deadline_date,
+                r.priority,
+                r.created_time,
+                r.completed_time,
+                r.updated_time,
+                r.parent_id,
+                r.show_in_next,
+                r.deleted,
+                r.order_index,
+                r.reminder_time,
+                r.reminder_done,
+                r.time_slot,
+                r.sync_id,
+                r.deleted_at,
+                r.wait_auto_next.unwrap_or(0),
+                r.archived_at,
+            ],
+        ) {
+            let _ = conn.execute_batch("ROLLBACK");
+            return Err(e.to_string());
+        }
+    }
+    if let Err(e) = conn.execute_batch("COMMIT") {
+        let _ = conn.execute_batch("ROLLBACK");
+        return Err(e.to_string());
+    }
+    Ok(())
+}
+
+// 1.1.11：批量归档（写入 archived_at，使其离开工作视图、继续留存于历史）。
+#[tauri::command]
+pub fn archive_transactions(
+    state: State<Db>,
+    ids: Vec<i64>,
+    archived_at: String,
+) -> Result<(), String> {
+    if ids.is_empty() {
+        return Ok(());
+    }
     let conn = state.0.lock().unwrap_or_else(|e| e.into_inner());
     let now = chrono::Utc::now().to_rfc3339();
-    // 0.1.20：删除父事务时，连带其全部子事务（任意层级）一起软删除进回收站，
-    // 避免子项滞留为「孤儿」——既不在回收站（deleted=0）、又因父被删而不在 Project 视图，凭空消失。
-    // 用递归 CTE 收集「id 自身 + 所有后代」，再统一置 deleted=1。
-    conn.execute(
-        r#"WITH RECURSIVE sub(id) AS (
-            SELECT id FROM transactions WHERE id = ?1
-            UNION ALL
-            SELECT t.id FROM transactions t JOIN sub ON t.parent_id = sub.id
-        )
-        UPDATE transactions SET deleted = 1, deleted_at = ?2, updated_time = ?3
-        WHERE id IN (SELECT id FROM sub)"#,
-        params![id, now.clone(), now],
-    )
-    .map_err(|e| e.to_string())?;
+    conn.execute_batch("BEGIN IMMEDIATE").map_err(|e| e.to_string())?;
+    for id in ids {
+        if let Err(e) = conn.execute(
+            "UPDATE transactions SET archived_at = ?1, updated_time = ?2 WHERE id = ?3",
+            params![archived_at, now, id],
+        ) {
+            let _ = conn.execute_batch("ROLLBACK");
+            return Err(e.to_string());
+        }
+    }
+    if let Err(e) = conn.execute_batch("COMMIT") {
+        let _ = conn.execute_batch("ROLLBACK");
+        return Err(e.to_string());
+    }
     Ok(())
+}
+
+// 1.1.11：撤销批量归档（清空 archived_at，恢复回工作视图）。
+#[tauri::command]
+pub fn unarchive_transactions(state: State<Db>, ids: Vec<i64>) -> Result<(), String> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let conn = state.0.lock().unwrap_or_else(|e| e.into_inner());
+    let now = chrono::Utc::now().to_rfc3339();
+    conn.execute_batch("BEGIN IMMEDIATE").map_err(|e| e.to_string())?;
+    for id in ids {
+        if let Err(e) = conn.execute(
+            "UPDATE transactions SET archived_at = NULL, updated_time = ?1 WHERE id = ?2",
+            params![now, id],
+        ) {
+            let _ = conn.execute_batch("ROLLBACK");
+            return Err(e.to_string());
+        }
+    }
+    if let Err(e) = conn.execute_batch("COMMIT") {
+        let _ = conn.execute_batch("ROLLBACK");
+        return Err(e.to_string());
+    }
+    Ok(())
+}
+
+// 1.1.11：历史列表——返回所有 status='completed' 且未软删除的记录（无论是否归档）。
+#[tauri::command]
+pub fn list_history(state: State<Db>) -> Result<Vec<Transaction>, String> {
+    let conn = state.0.lock().unwrap_or_else(|e| e.into_inner());
+    let mut stmt = conn
+        .prepare(&format!(
+            "SELECT {SELECT_COLS} FROM transactions \
+             WHERE deleted = 0 AND status = 'completed' \
+             ORDER BY COALESCE(completed_time, updated_time, created_time) DESC, id DESC"
+        ))
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |row| Ok(row_to_tx(row)))
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r.map_err(|e| e.to_string())?);
+    }
+    Ok(out)
+}
+
+// 1.1.11：导出年表 Markdown——经系统「保存文件」对话框写出 .md 文件。
+// 返回 "ok" / "cancelled"。
+#[tauri::command]
+pub fn export_markdown(
+    app: tauri::AppHandle,
+    default_name: String,
+    content: String,
+) -> Result<String, String> {
+    let path = app
+        .dialog()
+        .file()
+        .set_file_name(&default_name)
+        .add_filter("Markdown", &["md"])
+        .blocking_save_file();
+    match path {
+        Some(p) => {
+            let pbuf = p.into_path().map_err(|e| e.to_string())?;
+            std::fs::write(&pbuf, content).map_err(|e| e.to_string())?;
+            Ok("ok".into())
+        }
+        None => Ok("cancelled".into()),
+    }
 }
 
 // Inbox 原地转换：强制重填标题/备注并写入分类，status 置 active
@@ -366,68 +580,6 @@ pub fn convert_inbox(
     get_by_id(&conn, id)
 }
 
-// ---- 回收站（管理软删除内容） ----
-
-// 列出所有已软删除（deleted=1）的事务，按最近删除时间倒序
-#[tauri::command]
-pub fn list_deleted(state: State<Db>) -> Result<Vec<Transaction>, String> {
-    let conn = state.0.lock().unwrap_or_else(|e| e.into_inner());
-    let mut stmt = conn
-        .prepare(&format!(
-            "SELECT {SELECT_COLS} FROM transactions WHERE deleted = 1 ORDER BY updated_time DESC"
-        ))
-        .map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map([], |row| Ok(row_to_tx(row)))
-        .map_err(|e| e.to_string())?;
-    let mut out = Vec::new();
-    for r in rows {
-        out.push(r.map_err(|e| e.to_string())?);
-    }
-    Ok(out)
-}
-
-// 恢复（只连带「自身 + 所有祖先（向上到根）」；后代（子/孙）不动，留在回收站由用户自行决定）
-#[tauri::command]
-pub fn restore_transaction(state: State<Db>, id: i64) -> Result<(), String> {
-    let conn = state.0.lock().unwrap_or_else(|e| e.into_inner());
-    // 0.1.20：恢复时只拉「自身 + 所有祖先（up，向上到根）」。
-    // 这样恢复父事务不会把子/孙一并拉回；恢复子事务仍会把它到根的所有祖先一并拉回（保持可见、不产生孤儿）。
-    // 后代（down）不再自动恢复，由用户在回收站里逐个自行恢复。
-    conn.execute(
-        r#"WITH RECURSIVE up(id, parent_id) AS (
-            SELECT id, parent_id FROM transactions WHERE id = ?1
-            UNION ALL
-            SELECT p.id, p.parent_id FROM transactions p JOIN up ON p.id = up.parent_id
-        )
-        UPDATE transactions SET deleted = 0, deleted_at = NULL, updated_time = ?2
-        WHERE id IN (SELECT id FROM up)"#,
-        params![id, chrono::Utc::now().to_rfc3339()],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
-}
-
-// 彻底删除（连带子树）
-#[tauri::command]
-pub fn purge_transaction(state: State<Db>, id: i64) -> Result<(), String> {
-    let conn = state.0.lock().unwrap_or_else(|e| e.into_inner());
-    // 0.1.20：彻底删除父事务时，物理移除其全部子事务（任意层级）。
-    // 不再需要先解除子项 parent_id 引用——递归 CTE 直接收集整棵子树一并删除；
-    // 旧的「活子项提升顶层」逻辑在此场景下已无必要（子项随父一起进回收站、一起被清）。
-    conn.execute(
-        r#"WITH RECURSIVE sub(id) AS (
-            SELECT id FROM transactions WHERE id = ?1
-            UNION ALL
-            SELECT t.id FROM transactions t JOIN sub ON t.parent_id = sub.id
-        )
-        DELETE FROM transactions WHERE id IN (SELECT id FROM sub)"#,
-        params![id],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
-}
-
 // 清空所有数据：物理删除全部事务，回到空库（卸载前清理或重置用）。
 // 0.2.0：两步确认由前端负责，后端只执行删除。
 #[tauri::command]
@@ -437,25 +589,6 @@ pub fn reset_all_data(state: State<Db>) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     // 重置自增序列（若存在），让新记录 id 从 1 开始。
     let _ = conn.execute("DELETE FROM sqlite_sequence WHERE name = 'transactions'", []);
-    Ok(())
-}
-
-// 清空回收站：删除全部已软删除的记录
-#[tauri::command]
-pub fn empty_trash(state: State<Db>) -> Result<(), String> {
-    let conn = state.0.lock().unwrap_or_else(|e| e.into_inner());
-    // 0.1.20：递归收集所有 deleted=1 事务的子树（含历史遗留的孤儿活子项），一并物理删除，
-    // 不再需要「先提升活子项为顶层」的预处理。
-    conn.execute(
-        r#"WITH RECURSIVE sub(id) AS (
-            SELECT id FROM transactions WHERE deleted = 1
-            UNION ALL
-            SELECT t.id FROM transactions t JOIN sub ON t.parent_id = sub.id
-        )
-        DELETE FROM transactions WHERE id IN (SELECT id FROM sub)"#,
-        [],
-    )
-    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -484,6 +617,7 @@ pub struct ImportRow {
     pub sync_id: Option<String>,   // 0.1.19
     pub deleted_at: Option<String>, // 0.1.19
     pub wait_auto_next: Option<i64>, // 1.0.2
+    pub archived_at: Option<String>, // 1.1.11（旧备份缺省为 None）
 }
 
 // 导入文件信封：0.2.0 起导出为 { exported_at, transactions }，便于导入时显示真实备份日期。
@@ -689,8 +823,9 @@ pub fn import_data(state: State<Db>, path: String) -> Result<ImportResult, Strin
             "INSERT OR REPLACE INTO transactions \
              (id, title, note, category, status, deadline_type, deadline_date, priority, \
               created_time, completed_time, updated_time, parent_id, show_in_next, deleted, \
-              order_index, reminder_time, reminder_done, time_slot, sync_id, deleted_at, wait_auto_next) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
+              order_index, reminder_time, reminder_done, time_slot, sync_id, deleted_at, \
+              wait_auto_next, archived_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
             params![
                 r.id,
                 r.title,
@@ -712,7 +847,8 @@ pub fn import_data(state: State<Db>, path: String) -> Result<ImportResult, Strin
                 r.time_slot,
                 r.sync_id,
                 r.deleted_at,
-                r.wait_auto_next.unwrap_or(0)
+                r.wait_auto_next.unwrap_or(0),
+                r.archived_at
             ],
         ) {
             let _ = conn.execute_batch("ROLLBACK");
@@ -829,5 +965,47 @@ pub fn log_frontend_error(level: String, message: String) {
         _ => "ERROR",
     };
     crate::log::write(lv, &format!("[frontend] {message}"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delete_subtree_in_conn_deletes_tree_under_foreign_keys_and_returns_snapshots() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        crate::db::migrate(&conn).unwrap();
+
+        conn.execute(
+            "INSERT INTO transactions (id, title, category, status, created_time) \
+             VALUES (1, '父项目', 'project', 'active', '2026-12-04T08:00:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO transactions (id, title, category, status, parent_id, created_time) \
+             VALUES (2, '子任务', 'next_action', 'active', 1, '2026-12-04T08:01:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO transactions (id, title, category, status, parent_id, created_time) \
+             VALUES (3, '孙任务', 'next_action', 'active', 2, '2026-12-04T08:02:00Z')",
+            [],
+        )
+        .unwrap();
+
+        let snaps = delete_subtree_in_conn(&conn, 1).unwrap();
+        let ids: Vec<i64> = snaps.iter().map(|t| t.id).collect();
+        assert_eq!(ids, vec![1, 2, 3]);
+        assert_eq!(snaps[1].parent_id, Some(1));
+        assert_eq!(snaps[2].parent_id, Some(2));
+
+        let remaining: i64 = conn
+            .query_row("SELECT COUNT(*) FROM transactions", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(remaining, 0);
+    }
 }
 

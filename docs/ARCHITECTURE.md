@@ -35,8 +35,8 @@ NowTree 是一个 **Tauri v2 桌面应用**：Rust 负责系统能力与本地�
 
 | 目录 | 职责 |
 |---|---|
-| `src/components/` | 视图与弹窗（InboxView / NextView / ProjectListView / TrashModal / DataModal / SettingsModal …） |
-| `src/store/useTxStore.ts` | Zustand 全局状态：持有 active / inbox / trash 三份列表，封装增删改查调用 |
+| `src/components/` | 视图与弹窗（InboxView / NextView / ProjectListView / HistoryModal / DataModal / SettingsModal …） |
+| `src/store/useTxStore.ts` | Zustand 全局状态：持有 active / inbox / history 三份列表，封装增删改查、归档与快照撤销调用 |
 | `src/services/transactionService.ts` | 纯业务逻辑（类别迁移规则、`canNext`、来源文案），UI 只调不写规则 |
 | `src/services/reminders.ts` · `reminderCards.ts` · `dailyDigest.ts` | 1.1.5：提醒投递 seam（卡片交给 Rust）、卡片队列去重 / 移除、每日摘要卡组装 |
 | `src/hooks/` | 可复用交互原语：`useListDrag`（指针拖拽）、`useSelection`（多选）、`useLifecycle`（提醒轮询）、`useWeeklyReview`（每周回顾）、`useDailyDigest`（每日摘要） |
@@ -63,8 +63,8 @@ NowTree 是一个 **Tauri v2 桌面应用**：Rust 负责系统能力与本地�
 | `parent_id` | 父事务 id；`NULL` 表示顶层。构成「Project → 子事务」的树 |
 | `time_slot` | Next 视图的三时段（`**任务级标签**`，手动指定）：`none` / `morning` / `noon` / `evening` |
 | `show_in_next` | 0/1：是否透出到全局 Next 列表（默认 0） |
-| `deleted` | 软删除标志（0/1）；回收站即 `deleted=1` 的记录 |
-| `deleted_at` | 软删时间戳 |
+| `deleted` / `deleted_at` | 历史软删除字段（1.1.11 起取消界面回收站，保留列以兼容旧备份） |
+| `archived_at` | 1.1.11：归档时间戳；非空表示已移出工作视图，但仍作为 `status='completed'` 留存于历史 |
 | `order_index` | 同层排序序号（拖拽持久化） |
 | `reminder_time` / `reminder_done` | 提醒时间 / 是否已提醒 |
 | `created_time` / `completed_time` / `updated_time` | 时间戳 |
@@ -97,16 +97,14 @@ NowTree 是一个 **Tauri v2 桌面应用**：Rust 负责系统能力与本地�
       [已删除]
 ```
 
-### 树与级联规则（回收站）
+### 树与级联规则（物理删除与快照撤销，1.1.11）
 
-`parent_id` 构成任意深度的树。删除 / 恢复 / 彻底删除 / 清空都基于递归 CTE，统一「整棵子树」处理，防止孤儿：
+`parent_id` 构成任意深度的树。1.1.11 起取消界面回收站，所有删除均走物理 `DELETE` + 5 秒撤销条：
 
-- **删除**：从节点向下收集所有后代 → 全部 `deleted=1`。删父 = 整棵进回收站。
-- **恢复**：`up` CTE 向上收集「自身 + 所有祖先」→ 全部 `deleted=0`。**恢复子事务会连带把父项目一起拉回**（绝不产生"子回来、父留回收站"的孤儿）。
-- **选择性恢复**：恢复父项目时**只回父、不自动拉回子孙**，子孙继续留在回收站，由你自行逐个恢复。
-- **彻底删除 / 清空**：向下收集所有后代 → 物理 `DELETE`，不可恢复。
-
-> 结论：靠"恢复"这个动作永远不会造出"子 active、父在回收站"的状态；只有你主动"恢复父、留子在回收站"的选择性恢复会出现，且子是正常待恢复的。
+- **物理删除**：递归 CTE 按层级由浅入深查出「自身 + 全部后代」完整快照，在同一事务内物理 `DELETE` 并把快照返回给前端。
+- **快照撤销**：5 秒撤销条调用 `restore_snapshots`，在单事务内按原 `id`（父在前、子在后）重新 `INSERT` 回 SQLite（`INTEGER PRIMARY KEY AUTOINCREMENT` 保证原 id 不被复用）。
+- **整项目归档与完成联动**：Project 子任务全部完成时父壳即时标为 `completed`，取消勾选任意子任务时父壳退回 `active`；Project 视图归档仅归档整体已完成的整个项目。
+- **跨类拦截**：含子任务的 Project 试图改类别离开 Project 时直接拦截，避免子任务变孤儿。
 
 ---
 

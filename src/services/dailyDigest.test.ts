@@ -25,6 +25,7 @@ function mk(p: Partial<Transaction>): Transaction {
     sync_id: null,
     deleted_at: null,
     wait_auto_next: false,
+    archived_at: null,
     ...p,
   };
 }

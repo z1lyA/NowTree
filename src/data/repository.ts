@@ -30,22 +30,29 @@ export interface ConvertInput {
   reminder_time?: string | null;
 }
 
+export type TransactionPatch = Partial<Transaction> & {
+  clear_parent?: boolean;
+  clear_reminder?: boolean;
+  clear_note?: boolean;
+  clear_completed?: boolean;
+  clear_archived?: boolean;
+};
+
 // ★ 数据访问层抽象（扩展 seam）。当前实现见 tauriRepo.ts
 export interface TransactionRepository {
   list(query?: TransactionQuery): Promise<Transaction[]>;
   get(id: number): Promise<Transaction | null>;
   create(input: NewTransactionInput): Promise<Transaction>;
-  // clear_parent=true 时把 parent_id 置 NULL（脱离父事务）。Rust 端单独用布尔标志，
-  // 因为 JSON 下 Option<Option<i64>> 无法表达 Some(None)。
-  // clear_reminder=true 时把 reminder_time 置 NULL（清空提醒）。
-  // clear_note=true 时把 note 置 NULL（清空备注）。
-  // clear_completed=true 时把 completed_time 置 NULL（取消完成）。
-  update(id: number, patch: Partial<Transaction> & { clear_parent?: boolean; clear_reminder?: boolean; clear_note?: boolean; clear_completed?: boolean }): Promise<Transaction>;
-  softDelete(id: number): Promise<void>;
+  // clear_*=true 时显式把对应列置 NULL（JSON 下 Option<Option<T>> 无法表达 Some(None)）。
+  update(id: number, patch: TransactionPatch): Promise<Transaction>;
+  // 1.1.11：物理删除整棵子树，返回删除前的完整快照（父在前子在后）供 5 秒撤销条重插。
+  hardDelete(id: number): Promise<Transaction[]>;
+  // 1.1.11：按原 id 原子插回被物理删除的快照列表。
+  restoreSnapshots(rows: Transaction[]): Promise<void>;
   convertFromInbox(id: number, input: ConvertInput): Promise<Transaction>;
-  // 回收站：列出已软删除、恢复、彻底删除、清空
-  listDeleted(): Promise<Transaction[]>;
-  restore(id: number): Promise<void>;
-  purge(id: number): Promise<void>;
-  emptyTrash(): Promise<void>;
+  // 1.1.11：归档 / 撤销归档 / 历史只读查询 / 导出年表 Markdown
+  archiveMany(ids: number[], archivedAt: string): Promise<void>;
+  unarchiveMany(ids: number[]): Promise<void>;
+  listHistory(): Promise<Transaction[]>;
+  exportMarkdown(defaultName: string, content: string): Promise<"ok" | "cancelled">;
 }

@@ -32,6 +32,8 @@ export interface Transaction {
   sync_id: string | null;
   // 0.1.19：软删除时间戳（ISO8601）；deleted=1 时记录何时删，便于将来同步「谁先删」。
   deleted_at: string | null;
+  // 1.1.11：归档时间戳（ISO8601）；非空时移出工作视图，但仍在历史中保留。
+  archived_at: string | null;
 }
 
 // 新建/编辑事务时反复搬运的「可变业务字段」集合（C3：统一类型，避免 Data Clumps）。

@@ -11,7 +11,7 @@ interface DataModalProps {
 
 export default function DataModal({ onExport, onImport, onReset, onClose }: DataModalProps) {
   return (
-    <Modal title="数据管理" onClose={onClose}>
+    <Modal title="数据管理" onClose={onClose} closeOnMask>
       <p className="muted shortcut-tip">
         数据保存在本机 SQLite 数据库。导出可备份为文件，导入可恢复此前备份。
       </p>

@@ -18,7 +18,7 @@ const SHORTCUTS: { key: string; desc: string }[] = [
 
 export default function ShortcutsModal({ onClose }: ShortcutsModalProps) {
   return (
-    <Modal title="快捷键" onClose={onClose}>
+    <Modal title="快捷键" onClose={onClose} closeOnMask>
       <p className="muted shortcut-tip">
         以下快捷键在「未聚焦输入框 / 文本域」时生效；弹窗打开时数字切换会被屏蔽，仅 Esc 可用。
       </p>

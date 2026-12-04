@@ -5,7 +5,7 @@ import InboxView from "./components/InboxView";
 import CategoryListView from "./components/CategoryListView";
 import ProjectListView from "./components/ProjectListView";
 import NextView from "./components/NextView";
-import TrashModal from "./components/TrashModal";
+import HistoryModal from "./components/HistoryModal";
 import TrashDrop from "./components/TrashDrop";
 import ShortcutsModal from "./components/ShortcutsModal";
 import ThemeModal from "./components/ThemeModal";
@@ -48,7 +48,7 @@ export default function App() {
   const [view, setView] = useState<ViewKey>("inbox");
   // 0.1.19：记住 Next 视图当前展开的时段，切走再切回时恢复（默认「早」，不重置）
   const [openSlot, setOpenSlot] = useState<TimeSlot | null>("morning");
-  const [trashOpen, setTrashOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   // 0.1.13：快捷键弹窗 / 开机自启动开关 / 操作提示 toast
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -70,7 +70,7 @@ export default function App() {
   const menuBtnRef = useRef<HTMLButtonElement>(null);
   const loadActive = useTxStore((s) => s.loadActive);
   const loadInbox = useTxStore((s) => s.loadInbox);
-  const loadTrash = useTxStore((s) => s.loadTrash);
+  const loadHistory = useTxStore((s) => s.loadHistory);
   const checkReminders = useTxStore((s) => s.checkReminders);
   const normalizeDeadlines = useTxStore((s) => s.normalizeDeadlines);
   const inbox = useTxStore((s) => s.inbox);
@@ -188,14 +188,14 @@ export default function App() {
     showToast,
     loadActive,
     loadInbox,
-    loadTrash,
+    loadHistory,
     isDev,
     setDataOpen,
     // 1.1.0：关闭确认弹出前先收起其他覆盖层，确保关闭确认始终置顶
     dismissOverlays: () => {
       setSettingsOpen(false);
       setDataOpen(false);
-      setTrashOpen(false);
+      setHistoryOpen(false);
       setShortcutsOpen(false);
       setThemeOpen(false);
     },
@@ -302,7 +302,7 @@ export default function App() {
           ))}
         </nav>
 
-        {/* 左下角下拉：回收站 / 主题 / 版本信息 */}
+        {/* 左下角下拉：历史 / 主题 / 版本信息 */}
         <div className="side-drop">
           <button
             ref={menuBtnRef}
@@ -317,11 +317,11 @@ export default function App() {
               <button
                 className="side-menu-item"
                 onClick={() => {
-                  setTrashOpen(true);
+                  setHistoryOpen(true);
                   setMenuOpen(false);
                 }}
               >
-                🗑 回收站
+                🕒 历史
               </button>
               <button
                 className="side-menu-item"
@@ -372,7 +372,7 @@ export default function App() {
               </button>
               <div className="side-menu-sep" />
               <div className="side-menu-motto">种一棵树最好的时间是十年前，其次是现在</div>
-              <div className="side-menu-version">v1.1.10 · 本地 SQLite</div>
+              <div className="side-menu-version">v1.1.11 · 本地 SQLite</div>
             </div>
           )}
         </div>
@@ -387,7 +387,7 @@ export default function App() {
         {view === "someday" && <CategoryListView category="someday" />}
       </main>
 
-      {trashOpen && <TrashModal onClose={() => setTrashOpen(false)} />}
+      {historyOpen && <HistoryModal onClose={() => setHistoryOpen(false)} />}
       {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
       {themeOpen && (
         <ThemeModal theme={theme} onChoose={chooseTheme} onClose={() => setThemeOpen(false)} />
@@ -404,7 +404,7 @@ export default function App() {
         <Modal title="确认清空所有数据" onClose={() => shell.setResetConfirmOpen(false)}>
           <div className="close-confirm">
             <p className="close-confirm-tip">
-              此操作将<strong>永久删除所有事务</strong>，包括 Inbox、Next Actions、Projects、Waiting、Someday 和回收站中的内容。
+              此操作将<strong>永久删除所有事务</strong>，包括 Inbox、Next Actions、Projects、Waiting、Someday 和历史记录中的内容。
             </p>
             <p className="muted close-confirm-tip">
               删除后无法恢复；若还需要保留记录，请先导出备份。

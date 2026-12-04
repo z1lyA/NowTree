@@ -28,20 +28,32 @@ import TxRow, { TxGutter, TxMain } from "./TxRow";
 import DragGhost from "./DragGhost";
 import ListToolbar from "./ListToolbar";
 import NextToggleButton from "./NextToggleButton";
+import DeleteSubtreeModal from "./DeleteSubtreeModal";
 import { useListActions } from "../hooks/useListActions";
-import { childrenOf as svcChildrenOf, parentDoneRatioOf, collectSubtreeIds } from "../services/transactionService";
+import {
+  childrenOf as svcChildrenOf,
+  parentDoneRatioOf,
+  collectSubtreeIds,
+  collectCompletedProjectArchiveIds,
+  mergeSnapshotsForRestore,
+} from "../services/transactionService";
 
 // 各视图共用的常量（CATEGORIES / CAT_MAP）已收敛到 types/transaction.ts（0.1.20）。
 
 export default function ProjectListView() {
-  const { active, loading, error, loadActive, updateTx, toggleComplete, deleteTx, reorder, releaseDescendants, restoreMany } =
+  const { active, loading, error, loadActive, updateTx, toggleComplete, deleteTx, reorder, restoreSnapshots } =
     useTxStore();
   const [editing, setEditing] = useState<Transaction | null>(null);
   // 0.1.16：子事务编辑隐藏「类型」——记录当前编辑项是否为子事务
   const [editingChild, setEditingChild] = useState(false);
   // 0.1.16：批量添加子事项——当前正在批量添加的父事务 id（null 表示未开启）
   const [batchFor, setBatchFor] = useState<number | null>(null);
-  const [deletingId, setDeletingId] = useState<number | null>(null);
+  // 1.1.11：带子树 Project 删除确认目标（单条或批量删除共用）
+  const [pendingDelete, setPendingDelete] = useState<
+    | { kind: "single"; tx: Transaction; count: number }
+    | { kind: "batch"; count: number }
+    | null
+  >(null);
   const [adding, setAdding] = useState(false);
   // 0.1.13：每个父事务可单独对其子事务排序；childSortFor 记录当前展开子排序菜单的父事务 id
   const [childSortFor, setChildSortFor] = useState<number | null>(null);
@@ -157,91 +169,109 @@ export default function ProjectListView() {
     setSelected,
     selMode,
     setSelMode,
-    // 一键清理候选：
-    //  - 任意已完成项（父或子，status==="completed"）均清理；
-    //  - 父事务仍 active 但「所有子都已完成」→ 视为整体已完成，连父带子一起清理；
-    //  - 空父（无子且 active）保留——它可能正等待设立子事项，勿误删。
-    getCompletedIds: () => {
-      const ids: number[] = [];
-      for (const p of projectsOrdered) {
-        const kids = childrenOf(p.id);
-        if (p.status === "completed") {
-          ids.push(p.id); // 已完成父项：直接清
-        } else if (kids.length > 0 && kids.every((c) => c.status === "completed")) {
-          ids.push(p.id); // 父壳待清（子项随后也会入列）
-        }
-        for (const c of kids) if (c.status === "completed") ids.push(c.id);
-      }
-      return ids;
+    // 1.1.11：Project 归档只归档「整体已完成」的顶层 Project 及其全部子任务（不单独归档零散子任务）。
+    getCompletedIds: () => collectCompletedProjectArchiveIds(active, projectsOrdered),
+    deleteSelected: async (ids) => {
+      const groups: Transaction[][] = [];
+      for (const id of ids) groups.push(await deleteTx(id));
+      return mergeSnapshotsForRestore(groups);
     },
-    deleteSelected: async (ids) => { for (const id of ids) await deleteTx(id); },
-    // 0.1.14 + A(1.1.3)：父事务若含子事务以往禁止批量移动（会破坏层级）；1.1.3 起放开——
-    // 含子父事务可随批量移动离开 Project，整棵子树由 useListActions.moveTo 释放进回收站。
-    // 故此处不再拦截，全部放行。
     filterMovable: (ids) => {
       return { movable: ids, blocked: [] };
     },
   });
-  const { cleanCompleted, batchDelete, moveTo, completedIds } = listActions;
+  const { cleanCompleted, batchDelete, moveTo, cleanCount } = listActions;
 
-  // 0.1.19：子事务跨类别拖拽落点——拖到左侧导航栏改类别。
-  // 规则：inbox 禁止互转（拖到 Inbox 导航不高亮、无操作）；
-  //       其余类别正常改；**保持 show_in_next 与 time_slot（不影响 Next 展示状态），并脱离原父项目**。
   function childCatTarget(id: number, cat: string) {
     if (cat === "inbox") return;
     const c = CAT_MAP[cat];
     if (!c) return;
     updateTx(id, { category: c, clear_parent: true });
   }
-  // 0.1.18 + A(1.1.3)：无子父事务跨类别拖拽落点——拖到左侧导航栏改类别。
-  // 规则：inbox 禁止互转；拖到 Project 导航 = 无操作（已在 Project）；无子父事务正常改；
-  //       含子父事务以往只能排序（startDrag 的 allowCrossCat 拦截）。1.1.3 起放开——
-  //       含子父事务可拖去其它类别，离开 Project 时整棵子树释放进回收站（父自身随改类别保留）。
+  // 1.1.11（Q6）：含子树 Project 拖到其它类别导航时直接拦截。
   async function parentCatTarget(id: number, cat: string) {
     if (cat === "inbox" || cat === "project") return;
     const c = CAT_MAP[cat];
     if (!c) return;
     const kids = childrenOf(id);
     if (kids.length > 0) {
-      // A（1.1.3）：含子父事务离开 Project → 整棵子树释放进回收站（不弹确认，直接进回收站可恢复）
-      const released = await releaseDescendants(id);
-      if (released.length > 0) showToast(`已释放 ${released.length} 个子事务进入回收站`);
+      showToast("该项目下还有子任务，请先处理后再移动");
+      return;
     }
-    // 离开 Project 上下文：清 parent_id + 重置 time_slot（保持 show_in_next）
     updateTx(id, { category: c, clear_parent: true, time_slot: "none" });
   }
-  // 0.1.17：子事务拖到某个父事务行（data-parent-id）= 改父（成为该父的子事务）。
-  // 含子的父事项按 0.1.14/0.1.17 规则只能排序，不可改父（此处不会被传 allowReparent）。
   function childReparent(id: number, parentId: number) {
     updateTx(id, { parent_id: parentId });
   }
 
   const dragTx = dragId != null ? active.find((t) => t.id === dragId) ?? null : null;
 
-  // 1.1.3：拖到垃圾桶删除。Project 永非 Inbox，故软删（deleteTx 级联整棵子树）+ 撤销 toast；
-  // 父/子同逻辑，撤销时整棵子树（含后代）一并恢复。
+  const executeSingleDelete = useCallback(
+    async (id: number) => {
+      const removed = await deleteTx(id);
+      if (removed.length === 0) return;
+      showToast("已删除", {
+        label: "撤销",
+        onClick: () => {
+          void (async () => {
+            try {
+              await restoreSnapshots(removed);
+              showToast("已恢复");
+            } catch {
+              showToast("撤销失败，请稍后重试");
+            }
+          })();
+        },
+      });
+    },
+    [deleteTx, restoreSnapshots],
+  );
+
+  // 1.1.11：单条删除统一分级（行内按钮 & 拖垃圾桶共用）——有子树弹确认框，无子树直删 + 撤销条。
+  const requestSingleDelete = useCallback(
+    (id: number) => {
+      const tx = active.find((t) => t.id === id);
+      if (!tx) return;
+      const count = collectSubtreeIds(active, id).length;
+      if (count > 0) {
+        setPendingDelete({ kind: "single", tx, count });
+        return;
+      }
+      void executeSingleDelete(id);
+    },
+    [active, executeSingleDelete],
+  );
+
+  // 1.1.11：批量删除若连带删掉未被单独选中的子任务，同样弹确认「连同 N 个子任务一起删除？」
+  function requestBatchDelete() {
+    const ids = [...selected];
+    if (ids.length === 0) return;
+    const extra = new Set<number>();
+    for (const id of ids) {
+      for (const descId of collectSubtreeIds(active, id)) {
+        if (!selected.has(descId)) extra.add(descId);
+      }
+    }
+    if (extra.size > 0) {
+      setPendingDelete({ kind: "batch", count: extra.size });
+      return;
+    }
+    void batchDelete();
+  }
+
   const handleTrash = useCallback(
     (id: number) => {
-      const sub = collectSubtreeIds(active, id);
-      deleteTx(id);
-      showToast("已删除", { label: "撤销", onClick: () => restoreMany([id, ...sub]) });
+      requestSingleDelete(id);
     },
-    [active, deleteTx, restoreMany],
+    [requestSingleDelete],
   );
 
   const DeleteButton = ({ t }: { t: Transaction }) => (
     <button
-      className={`btn-danger ${deletingId === t.id ? "on" : ""}`}
-      onClick={() => {
-        if (deletingId === t.id) {
-          deleteTx(t.id);
-          setDeletingId(null);
-        } else {
-          setDeletingId(t.id);
-        }
-      }}
+      className="btn-danger"
+      onClick={() => requestSingleDelete(t.id)}
     >
-      {deletingId === t.id ? "确认删除？" : "删除"}
+      删除
     </button>
   );
 
@@ -259,13 +289,13 @@ export default function ProjectListView() {
         selMode={selMode}
         selectedCount={selected.size}
         onToggleSelMode={toggleSelModeLocal}
-        cleanDisabled={completedIds.length === 0}
+        cleanDisabled={cleanCount === 0}
         onClean={cleanCompleted}
         onSort={applySort}
         onMove={moveTo}
         onSelectAll={selectAll}
         onClearSel={clearSel}
-        onBatchDelete={batchDelete}
+        onBatchDelete={requestBatchDelete}
       />
 
       <div className="sub-panel" ref={containerRef}>
@@ -474,9 +504,7 @@ export default function ProjectListView() {
                         onToggleSelect={() => toggleSel(c.id)}
                         done={c.status === "completed"}
                         onToggleDone={() => {
-                          const wasDone = c.status === "completed";
                           toggleComplete(c.id);
-                          if (wasDone && deletingId === c.id) setDeletingId(null);
                         }}
                         showMeta={true}
                         expandedNoteId={expandedNoteId}
@@ -520,6 +548,22 @@ export default function ProjectListView() {
       <Fab label="新增 Project 事务" onClick={() => setAdding(true)} />
       {adding && (
         <AddModal category="project" onClose={() => setAdding(false)} />
+      )}
+      {pendingDelete && (
+        <DeleteSubtreeModal
+          title={pendingDelete.kind === "single" ? pendingDelete.tx.title : undefined}
+          descendantCount={pendingDelete.count}
+          onCancel={() => setPendingDelete(null)}
+          onConfirm={() => {
+            const target = pendingDelete;
+            setPendingDelete(null);
+            if (target.kind === "single") {
+              void executeSingleDelete(target.tx.id);
+            } else {
+              void batchDelete();
+            }
+          }}
+        />
       )}
 
       {/* 0.1.20：拖拽浮层收敛为共享 DragGhost */}

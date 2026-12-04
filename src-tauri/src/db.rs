@@ -6,7 +6,7 @@ use tauri::Manager;
 pub struct Db(pub Mutex<Connection>);
 
 /// 当前结构版本。加列 / 建索引 / 数据清洗都必须 +1，并在 migrate 里加一个 if 块。
-const SCHEMA_VERSION: i32 = 2;
+const SCHEMA_VERSION: i32 = 3;
 
 /// 幂等补列：先查 PRAGMA table_info，缺了才 ALTER。
 /// 不用 `let _ = ALTER` —— 那会把"磁盘坏了"和"列已存在"混为一谈。
@@ -85,6 +85,47 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     }
 
+    if v < 3 {
+        // 1.1.11（留存）：新增 archived_at 列与索引；取消回收站后，
+        // 把老库中「已完成且软删」（原一键清理）自动抢救为已归档进入历史，
+        // 其余未完成的软删垃圾物理清除，并在迁移末尾 VACUUM 回收空闲页。
+        ensure_column(
+            conn,
+            "transactions",
+            "archived_at",
+            "ALTER TABLE transactions ADD COLUMN archived_at TEXT",
+        )?;
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_tx_completed_time ON transactions(completed_time); \
+             CREATE INDEX IF NOT EXISTS idx_tx_archived_at ON transactions(archived_at);",
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE transactions \
+             SET deleted = 0, \
+                 archived_at = COALESCE(archived_at, deleted_at, completed_time, updated_time, created_time), \
+                 deleted_at = NULL \
+             WHERE deleted = 1 AND status = 'completed'",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+        // 关键：老库里可能存在「父 Project 未完成且 deleted=1，但子任务已完成（刚被抢救）或未软删」的情况。
+        // 若直接 DELETE deleted=1 会因外键约束（parent_id -> transactions.id）失败。
+        // 先解除所有指向待删行的 parent_id 引用；已完成子任务顺便将 category 落为 'project' 保留历史类别语义。
+        conn.execute(
+            "UPDATE transactions \
+             SET category = CASE WHEN status = 'completed' THEN 'project' ELSE category END, \
+                 parent_id = NULL \
+             WHERE parent_id IN (SELECT id FROM transactions WHERE deleted = 1)",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM transactions WHERE deleted = 1", [])
+            .map_err(|e| e.to_string())?;
+        // 仅在真正做了老数据清理后回收空闲页；失败不阻断启动（如内存库或特殊只读态）
+        let _ = conn.execute_batch("VACUUM;");
+    }
+
     if v < SCHEMA_VERSION {
         conn.pragma_update(None, "user_version", &SCHEMA_VERSION)
             .map_err(|e| e.to_string())?;
@@ -156,5 +197,108 @@ mod tests {
             .unwrap();
         assert_eq!(dt, "none");
         assert_eq!(dd, None);
+    }
+
+    #[test]
+    fn migrate_v3_rescues_completed_deleted_and_purges_uncompleted_deleted() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!("schema.sql")).unwrap();
+        conn.pragma_update(None, "user_version", &2).unwrap();
+
+        // 模拟老库：一条已完成软删（原一键清理），一条未完成软删（普通垃圾），一条正常活跃
+        conn.execute(
+            "INSERT INTO transactions (title, status, deleted, deleted_at, completed_time, created_time, updated_time) \
+             VALUES ('已做完的老任务', 'completed', 1, '2026-11-01T10:00:00Z', '2026-11-01T09:00:00Z', '2026-11-01T08:00:00Z', '2026-11-01T10:00:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO transactions (title, status, deleted, deleted_at, created_time, updated_time) \
+             VALUES ('丢进回收站的草稿', 'active', 1, '2026-11-02T10:00:00Z', '2026-11-02T08:00:00Z', '2026-11-02T10:00:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO transactions (title, status, deleted, created_time, updated_time) \
+             VALUES ('正常活跃任务', 'active', 0, '2026-11-03T08:00:00Z', '2026-11-03T08:00:00Z')",
+            [],
+        )
+        .unwrap();
+
+        migrate(&conn).unwrap();
+
+        // 已完成软删应被抢救为 deleted=0 + archived_at 非空
+        let (del, arch): (i64, Option<String>) = conn
+            .query_row(
+                "SELECT deleted, archived_at FROM transactions WHERE title = '已做完的老任务'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(del, 0);
+        assert_eq!(arch.as_deref(), Some("2026-11-01T10:00:00Z"));
+
+        // 未完成软删应被物理清除
+        let trash_cnt: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM transactions WHERE title = '丢进回收站的草稿'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(trash_cnt, 0);
+
+        // 正常活跃任务不受影响
+        let active_cnt: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM transactions WHERE title = '正常活跃任务' AND archived_at IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(active_cnt, 1);
+    }
+
+    #[test]
+    fn migrate_v3_handles_foreign_key_when_deleted_parent_has_rescued_child() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        conn.execute_batch(include_str!("schema.sql")).unwrap();
+        conn.pragma_update(None, "user_version", &2).unwrap();
+
+        // 父 Project 未完成且软删；子任务已完成且软删（将被抢救），parent_id 指向该父
+        conn.execute(
+            "INSERT INTO transactions (id, title, category, status, deleted, deleted_at, created_time, updated_time) \
+             VALUES (10, '弃坑项目', 'project', 'active', 1, '2026-11-01T10:00:00Z', '2026-11-01T08:00:00Z', '2026-11-01T10:00:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO transactions (id, title, category, status, parent_id, deleted, deleted_at, completed_time, created_time, updated_time) \
+             VALUES (11, '已完成子任务', 'next_action', 'completed', 10, 1, '2026-11-01T09:30:00Z', '2026-11-01T09:00:00Z', '2026-11-01T08:00:00Z', '2026-11-01T09:30:00Z')",
+            [],
+        )
+        .unwrap();
+
+        migrate(&conn).unwrap();
+
+        // 父应已物理删除
+        let parent_cnt: i64 = conn
+            .query_row("SELECT COUNT(*) FROM transactions WHERE id = 10", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(parent_cnt, 0);
+
+        // 子任务被抢救：deleted=0、parent_id=NULL、category='project'、archived_at 非空
+        let (del, pid, cat, arch): (i64, Option<i64>, Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT deleted, parent_id, category, archived_at FROM transactions WHERE id = 11",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(del, 0);
+        assert_eq!(pid, None);
+        assert_eq!(cat.as_deref(), Some("project"));
+        assert!(arch.is_some());
     }
 }
