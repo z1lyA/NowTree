@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useMemo, useState, useRef, type ReactNode } from "react";
 import { appDataDir, join } from "@tauri-apps/api/path";
 import { listen } from "@tauri-apps/api/event";
 import InboxView from "./components/InboxView";
@@ -34,6 +34,37 @@ import {
 // 侧边栏导航 key。
 // inbox → InboxView；project → 专用 ProjectListView（树状）；next/waiting/someday → 通用 CategoryListView。
 type ViewKey = "inbox" | "next" | "project" | "waiting" | "someday";
+
+// 侧边栏导航图标（16x16 线性，统一风格）
+const NAV_ICONS: Record<ViewKey, ReactNode> = {
+  inbox: (
+    <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+      <path d="M4 7h16M4 12h16M4 17h10" />
+    </svg>
+  ),
+  next: (
+    <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </svg>
+  ),
+  project: (
+    <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+      <path d="M3 7a2 2 0 012-2h5l2 2h7a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z" />
+    </svg>
+  ),
+  waiting: (
+    <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+      <path d="M12 6v6l4 2" />
+      <circle cx="12" cy="12" r="9" />
+    </svg>
+  ),
+  someday: (
+    <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+      <path d="M12 3l2.4 5.2L20 9l-4 4 .9 5.6L12 16l-4.9 2.6L8 13 4 9l5.6-.8z" />
+    </svg>
+  ),
+};
 
 // 侧边栏导航项：inbox 固定；四类从 CATEGORY_META 派生 navLabel（C4：单一来源，新增类别只改一处）。
 const NAV: { key: ViewKey; label: string }[] = [
@@ -75,6 +106,21 @@ export default function App() {
   const normalizeDeadlines = useTxStore((s) => s.normalizeDeadlines);
   const inbox = useTxStore((s) => s.inbox);
   const active = useTxStore((s) => s.active);
+
+  const navCounts = useMemo<Record<ViewKey, number>>(() => {
+    let next = 0;
+    let project = 0;
+    let waiting = 0;
+    let someday = 0;
+    for (const t of active) {
+      if ((t.category === "next_action" && t.parent_id === null) || t.show_in_next) next++;
+      if (t.parent_id !== null) continue;
+      if (t.category === "project") project++;
+      else if (t.category === "waiting") waiting++;
+      else if (t.category === "someday") someday++;
+    }
+    return { inbox: inbox.length, next, project, waiting, someday };
+  }, [inbox.length, active]);
 
   // 0.1.19：toast / 主题 / 提醒扫描 / deadline 归一 抽离为独立 hook，降低 App 体积。
   const { toast, toastAction, showToast } = useToast();
@@ -297,84 +343,89 @@ export default function App() {
                 }
               }}
             >
-              {n.label}
+              {NAV_ICONS[n.key]}
+              <span>{n.label}</span>
+              <span className="nav-count">{navCounts[n.key]}</span>
             </a>
           ))}
         </nav>
 
-        {/* 左下角下拉：历史 / 主题 / 版本信息 */}
-        <div className="side-drop">
-          <button
-            ref={menuBtnRef}
-            className="side-drop-btn"
-            onClick={() => setMenuOpen((v) => !v)}
-          >
-            <span>☰ 菜单</span>
-            <span className="side-drop-caret">{menuOpen ? "▴" : "▾"}</span>
-          </button>
-          {menuOpen && (
-            <div ref={menuRef} className="side-menu">
-              <button
-                className="side-menu-item"
-                onClick={() => {
-                  setHistoryOpen(true);
-                  setMenuOpen(false);
-                }}
-              >
-                🕒 历史
-              </button>
-              <button
-                className="side-menu-item"
-                onClick={() => {
-                  setShortcutsOpen(true);
-                  setMenuOpen(false);
-                }}
-              >
-                ⌨ 快捷键
-              </button>
-              <div className="side-menu-sep" />
-              <button
-                className="side-menu-item"
-                onClick={() => {
-                  setThemeOpen(true);
-                  setMenuOpen(false);
-                }}
-              >
-                🎨 主题
-              </button>
-              <button
-                className="side-menu-item"
-                onClick={() => {
-                  setDataOpen(true);
-                  setMenuOpen(false);
-                }}
-              >
-                💾 数据管理
-              </button>
-              <button
-                className="side-menu-item"
-                onClick={() => {
-                  setSettingsOpen(true);
-                  setMenuOpen(false);
-                }}
-              >
-                ⚙ 设置
-              </button>
-              {/* 1.1.7：检查更新。放在「设置」下面——同属「维护类」动作，
-                  与上面「回收站 / 快捷键 / 主题 / 数据管理」的操作类目分开。 */}
-              <button
-                className="side-menu-item"
-                onClick={() => void handleCheckUpdate()}
-                disabled={checkingUpdate}
-                title="从 GitHub 检查是否有新版本"
-              >
-                🔄 检查更新
-              </button>
-              <div className="side-menu-sep" />
-              <div className="side-menu-motto">种一棵树最好的时间是十年前，其次是现在</div>
-              <div className="side-menu-version">v1.1.11 · 本地 SQLite</div>
-            </div>
-          )}
+        {/* 左下角：版本 + 更多菜单（历史 / 主题 / 设置 / 更新） */}
+        <div className="sidebar-foot">
+          <span className="num">v1.2.0</span>
+          <div className="side-drop">
+            <button
+              ref={menuBtnRef}
+              className="side-drop-btn"
+              onClick={() => setMenuOpen((v) => !v)}
+              title="更多菜单"
+              aria-label="更多菜单"
+            >
+              ···
+            </button>
+            {menuOpen && (
+              <div ref={menuRef} className="side-menu">
+                <button
+                  className="side-menu-item"
+                  onClick={() => {
+                    setHistoryOpen(true);
+                    setMenuOpen(false);
+                  }}
+                >
+                  🕒 历史
+                </button>
+                <button
+                  className="side-menu-item"
+                  onClick={() => {
+                    setShortcutsOpen(true);
+                    setMenuOpen(false);
+                  }}
+                >
+                  ⌨ 快捷键
+                </button>
+                <div className="side-menu-sep" />
+                <button
+                  className="side-menu-item"
+                  onClick={() => {
+                    setThemeOpen(true);
+                    setMenuOpen(false);
+                  }}
+                >
+                  🎨 主题
+                </button>
+                <button
+                  className="side-menu-item"
+                  onClick={() => {
+                    setDataOpen(true);
+                    setMenuOpen(false);
+                  }}
+                >
+                  💾 数据管理
+                </button>
+                <button
+                  className="side-menu-item"
+                  onClick={() => {
+                    setSettingsOpen(true);
+                    setMenuOpen(false);
+                  }}
+                >
+                  ⚙ 设置
+                </button>
+                {/* 1.1.7：检查更新。放在「设置」下面——同属「维护类」动作，
+                    与上面「历史 / 快捷键 / 主题 / 数据管理」的操作类目分开。 */}
+                <button
+                  className="side-menu-item"
+                  onClick={() => void handleCheckUpdate()}
+                  disabled={checkingUpdate}
+                  title="从 GitHub 检查是否有新版本"
+                >
+                  🔄 检查更新
+                </button>
+                <div className="side-menu-sep" />
+                <div className="side-menu-version">v1.2.0 · 本地 SQLite</div>
+              </div>
+            )}
+          </div>
         </div>
       </aside>
       <main className="content">

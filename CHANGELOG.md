@@ -4,6 +4,25 @@
 
 ---
 
+## 1.2.0（2026-12-10）
+
+本次是**语言（设计基座）版本**：建立全站 CSS Design Tokens（深色优先 + 浅色配套、尤加利绿主色、紧凑利落圆角与字号/间距阶梯），重构毛玻璃侧栏骨架，并以 **Next Actions** 作为唯一试点视图落地「主次聚焦（1 大 + 2 小）」布局；其余视图与 `TxRow` 结构收口留待 2.0.0 统一完成。
+
+### 新功能
+- **全站 Design Tokens 基座**：在 `src/styles/index.css` 建立完整变量体系（颜色 / 字号阶梯 / 间距阶梯 / 圆角阶梯 / 阴影 / 动效时长），深色优先（`#101113`）与浅色配套（`#F7F8FA`）独立调色，主色采用**尤加利 Eucalyptus**（深色 `#6B988C` / 浅色 `#4B776B`），仅由 `data-theme` 驱动。
+- **毛玻璃侧栏骨架**：196px 宽 `backdrop-filter: blur(20px)` 侧栏，导航项统一线性图标 + 左侧 `2.5px` 强调色竖线选中态 + 等宽数字计数；底部收为单行版本号 + `···` 更多菜单（保留历史 / 快捷键 / 主题 / 数据管理 / 设置 / 检查更新，移除旧版格言）。
+- **Next Actions 主次聚焦布局（1 大 + 2 小）**：砍掉顶部副标题与冗余提示，标题、计数、`归档 / 排序 / 多选` 与 `＋ 新建` 收进单行顶栏；左栏保留未分配时段（直接勾选、同栏排序、双向拖拽），右栏上方主展开时段占满剩余高度，下方并排另两个时段预览小卡（显示前 3 条，点击立即切换为主区，支持直接拖入）。
+
+### 工程
+- 调整：`src/styles/index.css`（全文件硬编码收口至 tokens）、`src/App.tsx`、`src/components/NextView.tsx`。
+- 版本号同步更新至 `1.2.0`（`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src/App.tsx`、`src-tauri/Cargo.lock`）。
+- 测试：前端 `vitest` 12 个文件 140 项全绿；`tsc --noEmit`、`npm run build`、`cargo build --manifest-path src-tauri/Cargo.toml` 全部通过。
+
+### 已知限制
+- 本版为设计基座里程碑（不单独发 Release）；`Inbox / Projects / Waiting / Someday` 布局与 `TxRow` 内部结构将在 2.0.0 全站收口时统一精修，`src/reminder/` 独立提醒窗样式本版未动。
+
+---
+
 ## 1.1.11（2026-12-04）
 
 本次是**留存版本**：从界面取消「回收站」，改为只读「历史」大弹窗与年表导出；「一键清理」升级为「归档」，完成记录不再丢失；所有删除改为物理删除 + 5 秒快照撤销条，并补齐 Project 子任务完成联动。

@@ -16,7 +16,6 @@ import {
 } from "../types/transaction";
 import EditModal from "./EditModal";
 import AddModal from "./AddModal";
-import Fab from "./Fab";
 import { showToast } from "../toast";
 import { useNoteExpand } from "../hooks/useNoteExpand";
 import { useSelection } from "../hooks/useSelection";
@@ -591,163 +590,155 @@ export default function NextView({
   // 拖拽接线(startSlotDrag) 与行 className 组合仍在此处按 Next 规则生成，行为零改动。
 
   const slotTotal = SLOTS.reduce((s, sl) => s + slotItems[sl].length, 0);
+  const activeSlot: TimeSlot = openSlot && openSlot !== "none" ? openSlot : "morning";
+  const otherSlots = SLOTS.filter((s) => s !== activeSlot);
 
   // 拖拽浮层要显示的事务（仅拖动中）
   const dragTx = dragId != null ? items.find((t) => t.id === dragId) ?? null : null;
 
+  const renderTxRow = (t: Transaction) => (
+    <TxRow
+      key={t.id}
+      tx={t}
+      className={
+        "tx-item next-row draggable-row" +
+        (t.status === "completed" ? " done" : "") +
+        (t.priority != null ? ` pri-row-${t.priority}` : "") +
+        (dragId === t.id ? " dragging" : "") +
+        (overIdx === t.id && dragId !== t.id
+          ? ` drag-over ${overHalf === "bottom" ? "drag-over-bottom" : "drag-over-top"}`
+          : "") +
+        (selMode && selected.has(t.id) ? " selected" : "")
+      }
+      rowProps={{
+        "data-drag-idx": t.id,
+        title: selMode ? "点击整行选中/取消" : "长按拖动：同栏排序，或拖入其它时段",
+        onPointerDown: (e) => startSlotDrag(e, t.id),
+        onClick: () => {
+          if (justDraggedRef.current) {
+            justDraggedRef.current = false;
+            return;
+          }
+          if (selMode) toggleSel(t.id);
+        },
+      }}
+      gutter={selMode ? "sel" : "done"}
+      selected={selected.has(t.id)}
+      onToggleSelect={() => toggleSel(t.id)}
+      done={t.status === "completed"}
+      onToggleDone={() => toggleComplete(t.id)}
+      showMeta
+      showSource
+      expandedNoteId={expandedNoteId}
+      setExpandedNoteId={setExpandedNoteId}
+      actions={renderRowActions(t)}
+    />
+  );
+
   return (
     <section className="view next-view">
-      <header className="view-header">
-        <h2>Next Actions</h2>
-        <span className="count-badge">{left.length + slotTotal}</span>
+      <header className="view-header next-header">
+        <div className="next-header-left">
+          <h2>Next Actions</h2>
+          <span className="count-badge">{left.length + slotTotal}</span>
+        </div>
+        <div className="next-header-actions">
+          <ListToolbar
+            selMode={selMode}
+            selectedCount={selected.size}
+            onToggleSelMode={toggleSelModeLocal}
+            cleanDisabled={cleanCount === 0}
+            onClean={cleanCompleted}
+            onSort={applySort}
+            onMove={moveTo}
+            selectAllTitle="仅选中未分配时段的事务"
+            onSelectAll={selectAll}
+            onClearSel={clearSel}
+            onBatchDelete={batchDelete}
+          />
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => setAdding(true)}
+            title="新增 Next 事务（快捷键 Enter）"
+          >
+            ＋ 新建
+          </button>
+        </div>
       </header>
-      <p className="view-sub muted">
-        左栏是未分配时段的下一步；长按拖到右栏的早 / 午 / 晚，分配今天三个时段要做的任务，启动弹窗会据此介绍今天。
-      </p>
-
-      {/* 0.1.20：工具栏收敛为共享 ListToolbar */}
-      <ListToolbar
-        selMode={selMode}
-        selectedCount={selected.size}
-        onToggleSelMode={toggleSelModeLocal}
-        cleanDisabled={cleanCount === 0}
-        onClean={cleanCompleted}
-        onSort={applySort}
-        onMove={moveTo}
-        selectAllTitle="仅选中未分配时段的事务"
-        onSelectAll={selectAll}
-        onClearSel={clearSel}
-        onBatchDelete={batchDelete}
-      />
 
       <div className="next-split" ref={containerRef}>
-        <div className={`next-left ${overSlot === "left" ? "drop-over" : ""}`} data-left-list>
+        <section className={`next-left ${overSlot === "left" ? "drop-over" : ""}`} data-left-list>
+          <div className="next-panel-head">
+            <span>未分配</span>
+            <span className="next-panel-cnt">{left.length}</span>
+          </div>
           <ul className="tx-list">
-            {left.map((t) => (
-              <TxRow
-                key={t.id}
-                tx={t}
-                className={
-                  "tx-item next-row draggable-row" +
-                  (t.status === "completed" ? " done" : "") +
-                  (t.priority != null ? ` pri-row-${t.priority}` : "") +
-                  (dragId === t.id ? " dragging" : "") +
-                  (overIdx === t.id && dragId !== t.id
-                    ? ` drag-over ${overHalf === "bottom" ? "drag-over-bottom" : "drag-over-top"}`
-                    : "") +
-                  (selMode && selected.has(t.id) ? " selected" : "")
-                }
-                rowProps={{
-                  "data-drag-idx": t.id,
-                  title: selMode ? "点击整行选中/取消" : "长按拖动：同栏内排序，或拖到其它时段改分配",
-                  onPointerDown: (e) => startSlotDrag(e, t.id),
-                  onClick: () => {
-                    if (justDraggedRef.current) {
-                      justDraggedRef.current = false;
-                      return;
-                    }
-                    if (selMode) toggleSel(t.id);
-                  },
-                }}
-                gutter={selMode ? "sel" : "done"}
-                selected={selected.has(t.id)}
-                onToggleSelect={() => toggleSel(t.id)}
-                done={t.status === "completed"}
-                onToggleDone={() => toggleComplete(t.id)}
-                showMeta
-                showSource
-                expandedNoteId={expandedNoteId}
-                setExpandedNoteId={setExpandedNoteId}
-                actions={renderRowActions(t)}
-              />
-            ))}
-            {left.length === 0 && <li className="next-empty muted">都分配好啦 🎉</li>}
+            {left.map(renderTxRow)}
+            {left.length === 0 && <li className="next-empty muted">暂无未分配事务</li>}
           </ul>
-        </div>
+        </section>
 
-        <div className="next-right">
-          {SLOTS.map((slot) => {
-            const collapsed = openSlot !== slot;
-            return (
-              <div
-                key={slot}
-                className={`next-slot ${collapsed ? "collapsed" : ""} ${
-                  overSlot === slot ? "drop-over" : ""
-                }`}
-                data-slot={slot}
-              >
-                <div
-                  className="next-col-head folder-head"
-                  onClick={() => {
-                    // 始终有一个时段展开：点已展开的不变，点别的则切换过去
-                    if (openSlot !== slot) setOpenSlot(slot);
-                  }}
-                  title="点击切换展开此时段（始终有一个时段是展开的）"
+        <section className="next-right">
+          {/* 主展开时段：占满右栏剩余高度 */}
+          <div
+            className={`next-slot-main ${overSlot === activeSlot ? "drop-over" : ""}`}
+            data-slot={activeSlot}
+          >
+            <div className="next-panel-head">
+              <span>{TIME_SLOT_LABELS[activeSlot]}</span>
+              <span className="next-panel-cnt">{slotItems[activeSlot].length}</span>
+              {selMode && (
+                <button
+                  type="button"
+                  className="btn-ghost slot-selectall"
+                  onClick={() => selectSlot(activeSlot)}
+                  disabled={slotItems[activeSlot].length === 0}
                 >
-                  <span className="folder-name">{TIME_SLOT_LABELS[slot]}（{slotItems[slot].length}）</span>
-                  {selMode && (
-                    <button
-                      className="btn-ghost slot-selectall"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        selectSlot(slot);
-                      }}
-                      disabled={slotItems[slot].length === 0}
-                    >
-                      全选
-                    </button>
-                  )}
-                  <span className="folder-chevron">{collapsed ? "\u25B8" : "\u25BE"}</span>
-                </div>
-                {!collapsed && (
-                  <ul className="tx-list">
-                    {slotItems[slot].map((t) => (
-                      <TxRow
-                key={t.id}
-                tx={t}
-                className={
-                  "tx-item next-row draggable-row" +
-                  (t.status === "completed" ? " done" : "") +
-                  (t.priority != null ? ` pri-row-${t.priority}` : "") +
-                  (dragId === t.id ? " dragging" : "") +
-                  (overIdx === t.id && dragId !== t.id
-                    ? ` drag-over ${overHalf === "bottom" ? "drag-over-bottom" : "drag-over-top"}`
-                    : "") +
-                  (selMode && selected.has(t.id) ? " selected" : "")
-                }
-                rowProps={{
-                  "data-drag-idx": t.id,
-                  title: selMode ? "点击整行选中/取消" : "长按拖动：同栏内排序，或拖到其它时段改分配",
-                  onPointerDown: (e) => startSlotDrag(e, t.id),
-                  onClick: () => {
-                    if (justDraggedRef.current) {
-                      justDraggedRef.current = false;
-                      return;
-                    }
-                    if (selMode) toggleSel(t.id);
-                  },
-                }}
-                gutter={selMode ? "sel" : "done"}
-                selected={selected.has(t.id)}
-                onToggleSelect={() => toggleSel(t.id)}
-                done={t.status === "completed"}
-                onToggleDone={() => toggleComplete(t.id)}
-                showMeta
-                showSource
-                expandedNoteId={expandedNoteId}
-                setExpandedNoteId={setExpandedNoteId}
-                actions={renderRowActions(t)}
-              />
+                  全选
+                </button>
+              )}
+            </div>
+            <ul className="tx-list">
+              {slotItems[activeSlot].map(renderTxRow)}
+              {slotItems[activeSlot].length === 0 && (
+                <li className="next-empty muted">把任务拖到这里</li>
+              )}
+            </ul>
+          </div>
+
+          {/* 另两个时段：并排缩略卡，点击切换为主区，支持直接拖入 */}
+          <div className="next-mini-pair">
+            {otherSlots.map((slot) => {
+              const list = slotItems[slot];
+              return (
+                <div
+                  key={slot}
+                  className={`next-mini-card ${overSlot === slot ? "drop-over" : ""}`}
+                  data-slot={slot}
+                  onClick={() => setOpenSlot(slot)}
+                  title={`点击展开「${TIME_SLOT_LABELS[slot]}」`}
+                >
+                  <div className="next-panel-head">
+                    <span>{TIME_SLOT_LABELS[slot]}</span>
+                    <span className="next-panel-cnt">{list.length}</span>
+                  </div>
+                  <div className="next-mini-list">
+                    {list.slice(0, 3).map((t) => (
+                      <div
+                        key={t.id}
+                        className={`next-mini-row ${t.status === "completed" ? "done" : ""}`}
+                      >
+                        {t.title}
+                      </div>
                     ))}
-                    {slotItems[slot].length === 0 && (
-                      <li className="next-empty muted">把任务拖到这里</li>
-                    )}
-                  </ul>
-                )}
-              </div>
-            );
-          })}
-        </div>
+                    {list.length === 0 && <div className="next-empty muted">拖入任务</div>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
       </div>
 
       {editing && (
@@ -759,7 +750,6 @@ export default function NextView({
         />
       )}
 
-      <Fab label="新增 Next 事务" onClick={() => setAdding(true)} />
       {adding && (
         <AddModal category="next_action" onClose={() => setAdding(false)} />
       )}
