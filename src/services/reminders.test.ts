@@ -32,6 +32,10 @@ function mk(p: Partial<Transaction>): Transaction {
     deleted_at: null,
     wait_auto_next: false,
     archived_at: null,
+    repeat_rule: null,
+    next_due_date: null,
+    repeat_skips: null,
+    next_order_index: null,
     ...p,
   };
 }

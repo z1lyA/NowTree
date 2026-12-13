@@ -22,12 +22,14 @@ export function TxGutter({
   selected = false,
   onToggleSelect,
   done = false,
+  doneDisabled = false,
   onToggleDone,
 }: {
   mode: GutterMode;
   selected?: boolean;
   onToggleSelect?: () => void;
   done?: boolean;
+  doneDisabled?: boolean;
   onToggleDone?: () => void;
 }) {
   if (mode === "none") return null;
@@ -44,11 +46,13 @@ export function TxGutter({
           <input type="radio" checked={selected} onChange={() => {}} />
         </label>
       ) : (
-        <label className="done-box" title="标记完成">
+        <label className="done-box" title={doneDisabled ? "已完成（请使用撤销条撤回）" : "标记完成"}>
           <input
             type="checkbox"
             checked={done}
+            disabled={doneDisabled}
             onChange={(e) => {
+              if (doneDisabled) return;
               // 仅「勾上」时播放音效；取消勾选保持静默。
               if (e.target.checked) playCheckSound();
               onToggleDone?.();
@@ -123,6 +127,7 @@ export interface TxRowProps {
   selected?: boolean;
   onToggleSelect?: () => void;
   done?: boolean;
+  doneDisabled?: boolean;
   onToggleDone?: () => void;
   showMeta?: boolean;
   showSource?: boolean;
@@ -142,6 +147,7 @@ export default function TxRow({
   selected,
   onToggleSelect,
   done,
+  doneDisabled,
   onToggleDone,
   showMeta,
   showSource,
@@ -158,6 +164,7 @@ export default function TxRow({
         selected={selected}
         onToggleSelect={onToggleSelect}
         done={done}
+        doneDisabled={doneDisabled}
         onToggleDone={onToggleDone}
       />
       <TxMain

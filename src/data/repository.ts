@@ -18,6 +18,12 @@ export interface NewTransactionInput {
   parent_id?: number | null;
   time_slot?: "none" | "morning" | "noon" | "evening";
   sync_id?: string | null; // 0.1.19：Rust 端生成；前端 fallback（内存库）可带
+  completed_time?: string | null;
+  archived_at?: string | null;
+  repeat_rule?: string | null;
+  next_due_date?: string | null;
+  repeat_skips?: string | null;
+  next_order_index?: number | null;
 }
 
 export interface ConvertInput {
@@ -36,6 +42,9 @@ export type TransactionPatch = Partial<Transaction> & {
   clear_note?: boolean;
   clear_completed?: boolean;
   clear_archived?: boolean;
+  clear_repeat_rule?: boolean;
+  clear_next_due_date?: boolean;
+  clear_repeat_skips?: boolean;
 };
 
 // ★ 数据访问层抽象（扩展 seam）。当前实现见 tauriRepo.ts

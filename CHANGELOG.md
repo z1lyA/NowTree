@@ -4,6 +4,39 @@
 
 ---
 
+## 1.3.0（2026-12-13）
+
+本次是**习惯与专注（Habits & Minimal Launch）版本**：在单表 `transactions` 上落地次数型与日历型双模式习惯系统、一刀切勾选完成即归档（带 5 秒撤销）、独立「最小启动」悬浮小窗，并修复 Next 拖拽覆盖 Project 子任务排序的问题。
+
+### 新功能
+- **习惯视图与双模式规则**：
+  - 侧栏第 6 项新增「习惯」（快捷键 `6`，按 `Enter` 快速新建），列表采用「目标点」形态（目标 ≤7 次显示圆点、>7 次显示细条，只读无 hover/手型）+ 连续达标数字带单位（`天`/`周`/`月`）。
+  - 支持**次数型**（每天、每周 N 次、每月 N 次）与**日历型**（每周固定星期几、每月固定几号），规则串存 `repeat_rule` 列，周期推进全部按本地日期与周一为起点惰性计算，不设全局零点定时器。
+  - 新建/编辑小弹窗仅保留「名字 / 频率 / 时段」三项；详情弹窗展示连续达标、本周期进度、单行「最近完成：」最多 4 条及「删除 / 跳过今日 / 编辑」。
+  - `EditModal` 新增「重复」行，除含子任务的 Project 外，其余活跃任务均可直接转为习惯。
+- **「跳过今日」与 Next 保护**：
+  - 全部习惯支持「跳过今日」（附 5 秒撤销）：次数型推到明天隐身且不减本周期目标（`daily` 跳过不断连击也不虚增天数）；日历型推到下一个指定日，周期全跳过保持连击不变、至少实际完成 1 次才 +1。
+  - Next 视图关闭习惯的「编辑」按钮（替换为「跳过今日」），并拦截从 Next 拖拽或批量删除习惯，同时为外来事务/习惯拖到侧栏改分类补充 `showToast` 明确说明。
+- **一刀切完成与 5 秒撤销**：顶层普通任务勾选完成直接归档移出工作视图，习惯勾选隐身到下次到期日并写入一条已归档打卡记录进历史（默认被「包含习惯」开关过滤）；均统一弹出「已完成 · 撤销」5 秒条；移除工具栏手动「归档已完成」按钮。Project 子任务作为唯一特例保留在项目内展示进度且禁用原地取消，全部子任务完成时整项目自动归档。
+- **最小启动窗口**：侧栏顶部可打开独立的「最小启动」小窗（默认不置顶，标题栏提供置顶开关按钮，归入 Windows 任务栏同组），仅显示勾选框与缩略标题；仅当窗口打开时，拖拽任务底部中心对称出现「投入最小启动」圆形投递口，勾选完成与主库及撤销条同步。
+
+### 修复
+- **Next 子任务排序隔离**：新增 `next_order_index` 列与 `byNextOrder` 排序器，Next 拖拽只写 `next_order_index`，彻底解决覆盖 Project 视图子任务 `order_index` 的问题。
+- **侧栏更多菜单裁切**：将 `.side-menu` 移出带毛玻璃与 `overflow-x: hidden` 的 `.sidebar`，修复菜单右侧边框被截断的问题。
+- **Next 次选时段空白**：收起的次选时段无任务时保持纯空白，不再显示「拖入任务」占位文字。
+
+### 工程
+- 数据库迁移 `SCHEMA_VERSION = 4`：新增 `repeat_rule`、`next_due_date`、`repeat_skips`、`next_order_index` 四列，并将历史遗留 `category='habit'` 自动迁移为 `category='next_action' + repeat_rule='daily'`。
+- 新增：`src/services/habitService.ts`、`src/services/habitService.test.ts`、`src/components/{HabitsView,HabitFormModal,HabitDetailModal,FocusDrop}.tsx`、`src/focus/{main,FocusApp}.tsx`、`focus.html`、`src/utils/focusList.ts`、`src-tauri/src/focus.rs`、`src-tauri/capabilities/focus.json`。
+- 调整：`src-tauri/src/{schema.sql,db.rs,models.rs,commands.rs,lib.rs}`、`src/types/transaction.ts`、`src/data/{repository,memoryRepo}.ts`、`src/services/{historyService,dailyDigest}.ts`、`src/store/useTxStore.ts`、`src/hooks/useListDrag.ts`、`src/components/{NextView,GenericListView,ProjectListView,EditModal,TxRow,ShortcutsModal}.tsx`、`src/App.tsx`、`src/toast.ts`、`src/styles/index.css`、`vite.config.ts`。
+- 版本号同步更新至 `1.3.0`（`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src/App.tsx`）。
+- 测试：前端 `vitest` 13 个文件 149 项全绿；`tsc --noEmit`、`npm run build`、`cargo build --manifest-path src-tauri/Cargo.toml` 全部通过。
+
+### 已知限制
+- 次选时段（收起状态）仍仅作预览与拖入目标，需点击展开为主时段后再行内拖动排序。
+
+---
+
 ## 1.2.0（2026-12-10）
 
 本次是**语言（设计基座）版本**：建立全站 CSS Design Tokens（深色优先 + 浅色配套、尤加利绿主色、紧凑利落圆角与字号/间距阶梯），重构毛玻璃侧栏骨架，并以 **Next Actions** 作为唯一试点视图落地「主次聚焦（1 大 + 2 小）」布局；其余视图与 `TxRow` 结构收口留待 2.0.0 统一完成。

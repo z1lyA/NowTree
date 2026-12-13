@@ -1,6 +1,7 @@
 mod backup;
 mod commands;
 mod db;
+mod focus;
 mod log;
 mod models;
 mod reminder;
@@ -169,6 +170,10 @@ pub fn run() {
             reminder::close_reminder_card,
             reminder::show_main_window,
             reminder::schedule_reminder_fire,
+            focus::open_focus_window,
+            focus::close_focus_window,
+            focus::is_focus_window_open,
+            focus::set_focus_always_on_top,
         ])
         // 0.2.0：拦截窗口关闭事件 —— 不立即关闭/隐藏，先通知前端弹确认框，
         // 由用户选择「最小化到托盘」或「退出」，再 invoke 对应命令真正执行。
@@ -176,12 +181,16 @@ pub fn run() {
         .expect("error while building NowTree")
         .run(|app, event| {
             if let tauri::RunEvent::WindowEvent { label, event: we, .. } = event {
-                if let tauri::WindowEvent::CloseRequested { api, .. } = we {
-                    if label == "main" {
+                match we {
+                    tauri::WindowEvent::CloseRequested { api, .. } if label == "main" => {
                         // 阻止真正关闭，仅通知前端；真正的 hide / exit 由前端 invoke 命令执行。
                         api.prevent_close();
                         let _ = app.emit("window-close-requested", ());
                     }
+                    tauri::WindowEvent::Destroyed if label == "focus" => {
+                        let _ = app.emit("nowtree:focus-window-state", false);
+                    }
+                    _ => {}
                 }
             }
         });

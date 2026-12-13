@@ -7,13 +7,15 @@ import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { useTxStore } from "../store/useTxStore";
 import type { Transaction, TimeSlot } from "../types/transaction";
 import {
-  byOrder,
+  byNextOrder,
   byPriority,
   byTime,
   byCompletion,
   TIME_SLOT_LABELS,
   CAT_MAP,
 } from "../types/transaction";
+import { isHabitDueToday, isHabitTx } from "../services/habitService";
+import { addToFocusList } from "../utils/focusList";
 import EditModal from "./EditModal";
 import AddModal from "./AddModal";
 import { showToast } from "../toast";
@@ -48,7 +50,7 @@ export default function NextView({
   openSlot: TimeSlot | null;
   setOpenSlot: (s: TimeSlot | null) => void;
 }) {
-  const { active, loadActive, updateTx, toggleComplete, deleteTx, reorder, restoreSnapshots } = useTxStore();
+  const { active, loadActive, updateTx, toggleComplete, skipHabit, deleteTx, reorderNext, restoreSnapshots } = useTxStore();
   const [editing, setEditing] = useState<Transaction | null>(null);
   const [adding, setAdding] = useState(false);
   const { expandedNoteId, setExpandedNoteId, containerRef } = useNoteExpand();
@@ -82,17 +84,18 @@ export default function NextView({
   }, []);
 
 
-  // 全部 Next 事务（含 project 子事务 show_in_next=1），作为工具栏操作对象
+  // 全部 Next 事务（含 project 子事务 show_in_next=1），过滤隐身期习惯
   const items = useMemo(
     () =>
       active.filter(
         (t) =>
+          isHabitDueToday(t) &&
           ((t.category === "next_action" && t.parent_id === null) ||
             t.show_in_next),
       ),
     [active],
   );
-  const ordered = useMemo(() => [...items].sort(byOrder), [items]);
+  const ordered = useMemo(() => [...items].sort(byNextOrder), [items]);
 
   // 0.1.20：选择状态收敛到 useSelection hook
   const {
@@ -108,7 +111,7 @@ export default function NextView({
 
   // 左栏：未分配时段的 Next 事务
   const left = useMemo(
-    () => items.filter((t) => t.time_slot === "none").sort(byOrder),
+    () => items.filter((t) => t.time_slot === "none").sort(byNextOrder),
     [items],
   );
 
@@ -118,7 +121,7 @@ export default function NextView({
     for (const t of items) {
       if (t.time_slot !== "none") m[t.time_slot].push(t);
     }
-    for (const s of SLOTS) m[s].sort(byOrder);
+    for (const s of SLOTS) m[s].sort(byNextOrder);
     return m;
   }, [items]);
 
@@ -134,6 +137,13 @@ export default function NextView({
     getDemoteFromNextIds: () =>
       ordered.filter((t) => t.status === "completed" && t.parent_id !== null).map((t) => t.id),
     deleteSelected: async (ids) => {
+      if (ids.some((id) => {
+        const t = items.find((x) => x.id === id);
+        return !!t && isHabitTx(t);
+      })) {
+        showToast("习惯请到习惯页删除");
+        return [];
+      }
       const groups: Transaction[][] = [];
       for (const id of ids) groups.push(await deleteTx(id));
       return mergeSnapshotsForRestore(groups);
@@ -162,9 +172,14 @@ export default function NextView({
     toggleSelMode();
   }
 
-  // 1.1.11：拖到垃圾桶物理删 + 5 秒快照撤销条（Next 项均无子树）
+  // 1.1.11：拖到垃圾桶物理删 + 5 秒快照撤销条（1.3.0：习惯禁止在 Next 删除）
   const handleTrash = useCallback(
     (id: number) => {
+      const target = items.find((x) => x.id === id);
+      if (target && isHabitTx(target)) {
+        showToast("习惯请到习惯页删除");
+        return;
+      }
       void (async () => {
         const removed = await deleteTx(id);
         if (removed.length === 0) return;
@@ -183,13 +198,23 @@ export default function NextView({
         });
       })();
     },
-    [deleteTx, restoreSnapshots],
+    [items, deleteTx, restoreSnapshots],
   );
 
-  // 1.1.2：Next 行内不再放「展示在 Next」开关——该开关已移到「编辑」弹窗内（与 Waiting/Someday 同款）。
-  // 行内只保留「编辑」入口，展示开关 / 改日期等管理动作统一在编辑窗口完成。
+  // 1.3.0：Next 中习惯只允许「跳过今日」，关闭编辑入口（编辑/删除统一在习惯页）
   const renderRowActions = (t: Transaction) => {
     if (selMode || dragId != null) return null;
+    if (isHabitTx(t)) {
+      return (
+        <button
+          className="btn-ghost"
+          onClick={() => void skipHabit(t.id)}
+          title="今天不做，隐身到下次到期日"
+        >
+          跳过今日
+        </button>
+      );
+    }
     return (
       <button className="btn-ghost" onClick={() => setEditing(t)}>
         编辑
@@ -360,7 +385,7 @@ export default function NextView({
       const under = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null;
       const trashEl = under?.closest("[data-trash]") as HTMLElement | null;
       if (trashEl) {
-        useTxStore.getState().setDragUI({ onTrash: true });
+        useTxStore.getState().setDragUI({ onTrash: true, onFocus: false });
         if (overCatEl) {
           overCatEl.classList.remove("cat-drop-over");
           overCatEl = null;
@@ -373,7 +398,22 @@ export default function NextView({
         setOverHalf(null);
         return;
       }
-      useTxStore.getState().setDragUI({ onTrash: false });
+      const focusEl = under?.closest("[data-focus-drop]") as HTMLElement | null;
+      if (focusEl) {
+        useTxStore.getState().setDragUI({ onTrash: false, onFocus: true });
+        if (overCatEl) {
+          overCatEl.classList.remove("cat-drop-over");
+          overCatEl = null;
+        }
+        overSlotRef.current = null;
+        setOverSlot(null);
+        overIdxRef.current = null;
+        overHalfRef.current = null;
+        setOverIdx(null);
+        setOverHalf(null);
+        return;
+      }
+      useTxStore.getState().setDragUI({ onTrash: false, onFocus: false });
       // 跨类别：若悬停在左侧分类导航栏（带 data-cat 的 nav-item），高亮它并清空时段指示
       const catEl = under?.closest("[data-cat]") as HTMLElement | null;
       // 0.1.19：仅「原生 next_action（category=next_action 且 parent_id=null）」可在 Next 改类别；
@@ -382,12 +422,12 @@ export default function NextView({
       const curTx = slotDragRef.current
         ? items.find((t) => t.id === slotDragRef.current!.id)
         : null;
-      const nativeNext = !!curTx && curTx.category === "next_action" && curTx.parent_id === null;
+      const nativeNext = !!curTx && curTx.category === "next_action" && curTx.parent_id === null && !isHabitTx(curTx);
       const foreign = !nativeNext;
       if (catEl && !foreign) {
         const cat = catEl.dataset.cat as string;
         // 0.1.18：Inbox / Next 导航项在拖拽时不高亮（inbox↔类别禁止互转，next 是自家类别）
-        if (cat === "inbox" || cat === "next") {
+        if (cat === "inbox" || cat === "next" || cat === "habits") {
           if (overCatEl !== null) {
             overCatEl.classList.remove("cat-drop-over");
             overCatEl = null;
@@ -463,15 +503,24 @@ export default function NextView({
           cleanup();
           return;
         }
+        if (upUnder?.closest("[data-focus-drop]")) {
+          ev.preventDefault();
+          const added = addToFocusList(did);
+          showToast(added ? "已加入最小启动" : "已在最小启动中");
+          cleanup();
+          return;
+        }
         const catEl = upUnder?.closest("[data-cat]") as HTMLElement | null;
         if (catEl) {
           ev.preventDefault();
           const cat = catEl.dataset.cat as string;
           // 0.1.18：inbox/Next 导航无操作；其余类别改类别并离开 Next 上下文。
           //   仅「原生 next_action（无父、且非他人父项）」可改类别；project 子项等外来项一律不改。
-          if (cat !== "inbox" && cat !== "next") {
+          if (cat !== "inbox" && cat !== "next" && cat !== "habits") {
             const tx = active.find((t) => t.id === did);
-            if (
+            if (tx && isHabitTx(tx)) {
+              showToast("习惯无法改分类");
+            } else if (
               tx &&
               tx.category === "next_action" &&
               tx.parent_id === null &&
@@ -480,6 +529,8 @@ export default function NextView({
               const c = CAT_MAP[cat];
               // 离开 Next 上下文：清 parent_id、重置 time_slot、并确保 show_in_next=0（防止外来项残留 Next）
               if (c) updateTx(did, { category: c, clear_parent: true, time_slot: "none", show_in_next: false });
+            } else if (tx) {
+              showToast("非 Next 事务请回原分类移动");
             }
           }
         } else {
@@ -516,7 +567,7 @@ export default function NextView({
               global.push(...arr);
             }
             updateTx(did, { time_slot: dst });
-            reorder(global);
+            reorderNext(global);
           } else if (h && h === srcSlot) {
             // 同栏内：拖动排序（按光标在目标行的上/下半决定插上还是插下；边缘自动滚动落点用镜像 ref 兜底）
             const tList = srcSlot === "left"
@@ -543,7 +594,7 @@ export default function NextView({
                 ...(srcSlot === "noon" ? next : listIdsOf("noon")),
                 ...(srcSlot === "evening" ? next : listIdsOf("evening")),
               ];
-              reorder(global);
+              reorderNext(global);
             }
           }
         }
@@ -577,8 +628,8 @@ export default function NextView({
       setOverHalf(null);
       setDragPos(null);
       exitDragVisuals();
-      // 1.1.3：复位拖拽 UI 态 → 垃圾桶悬浮窗隐藏
-      useTxStore.getState().setDragUI({ active: false, onTrash: false });
+      // 1.1.3：复位拖拽 UI 态 → 垃圾桶与最小启动悬浮窗隐藏
+      useTxStore.getState().setDragUI({ active: false, onTrash: false, onFocus: false });
     };
 
     timer = window.setTimeout(begin, LONG_PRESS_MS);
@@ -647,6 +698,7 @@ export default function NextView({
             selMode={selMode}
             selectedCount={selected.size}
             onToggleSelMode={toggleSelModeLocal}
+            showClean={false}
             cleanDisabled={cleanCount === 0}
             onClean={cleanCompleted}
             onSort={applySort}
@@ -732,7 +784,6 @@ export default function NextView({
                         {t.title}
                       </div>
                     ))}
-                    {list.length === 0 && <div className="next-empty muted">拖入任务</div>}
                   </div>
                 </div>
               );

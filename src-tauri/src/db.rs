@@ -6,7 +6,7 @@ use tauri::Manager;
 pub struct Db(pub Mutex<Connection>);
 
 /// 当前结构版本。加列 / 建索引 / 数据清洗都必须 +1，并在 migrate 里加一个 if 块。
-const SCHEMA_VERSION: i32 = 3;
+const SCHEMA_VERSION: i32 = 4;
 
 /// 幂等补列：先查 PRAGMA table_info，缺了才 ALTER。
 /// 不用 `let _ = ALTER` —— 那会把"磁盘坏了"和"列已存在"混为一谈。
@@ -124,6 +124,28 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         // 仅在真正做了老数据清理后回收空闲页；失败不阻断启动（如内存库或特殊只读态）
         let _ = conn.execute_batch("VACUUM;");
+    }
+
+    if v < 4 {
+        // 1.3.0（习惯 + Next 独立排序）：新增 repeat_rule / next_due_date / repeat_skips / next_order_index；
+        // 同时将历史遗留 category='habit' 迁移为 category='next_action' + repeat_rule='daily'，保留全部数据。
+        for (col, ddl) in [
+            ("repeat_rule", "ALTER TABLE transactions ADD COLUMN repeat_rule TEXT"),
+            ("next_due_date", "ALTER TABLE transactions ADD COLUMN next_due_date TEXT"),
+            ("repeat_skips", "ALTER TABLE transactions ADD COLUMN repeat_skips TEXT"),
+            ("next_order_index", "ALTER TABLE transactions ADD COLUMN next_order_index INTEGER"),
+        ] {
+            ensure_column(conn, "transactions", col, ddl)?;
+        }
+        conn.execute(
+            "UPDATE transactions \
+             SET category = 'next_action', \
+                 repeat_rule = COALESCE(repeat_rule, 'daily'), \
+                 next_due_date = CASE WHEN status = 'active' THEN COALESCE(next_due_date, date('now', 'localtime')) ELSE next_due_date END \
+             WHERE category = 'habit'",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
     }
 
     if v < SCHEMA_VERSION {

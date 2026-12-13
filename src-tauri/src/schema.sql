@@ -19,8 +19,12 @@ CREATE TABLE IF NOT EXISTS transactions (
   time_slot       TEXT NOT NULL DEFAULT 'none', -- none|morning|noon|evening（Next 三时段分配，0.1.16）
   sync_id         TEXT,                        -- 0.1.19：稳定全局唯一 ID（UUID），为将来多端同步铺路
   deleted_at      TEXT,                        -- 0.1.19：软删除时间戳（ISO8601），deleted=1 时记录何时删
-  wait_auto_next  INTEGER NOT NULL DEFAULT 0,  -- 0/1，waiting 到期自动进 Next 后标记，避免每日扫描重复触发（1.0.2）
-  archived_at     TEXT,                        -- 1.1.11：归档时间戳（ISO8601），非空表示已移出工作视图、仅留存于历史
+  wait_auto_next   INTEGER NOT NULL DEFAULT 0,  -- 0/1，waiting 到期自动进 Next 后标记，避免每日扫描重复触发（1.0.2）
+  archived_at      TEXT,                        -- 1.1.11：归档时间戳（ISO8601），非空表示已移出工作视图、仅留存于历史
+  repeat_rule      TEXT,                        -- 1.3.0：习惯重复规则串（daily / weekly_count:N / ...）
+  next_due_date    TEXT,                        -- 1.3.0：习惯下次应在 Next 出现的本地日期 YYYY-MM-DD
+  repeat_skips     TEXT,                        -- 1.3.0：日历型习惯跳过记录（JSON 数组 YYYY-MM-DD）
+  next_order_index INTEGER,                     -- 1.3.0：Next 视图独立排序序号（与 Project 子任务 order_index 隔离）
   FOREIGN KEY (parent_id) REFERENCES transactions(id)
 );
 

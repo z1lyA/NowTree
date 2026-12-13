@@ -1,12 +1,22 @@
 // Zustand 状态管理：作为 UI 与数据访问层之间的薄状态层。
 import { create } from "zustand";
 import { transactionRepo } from "../data";
-import type { Transaction, Status, Category, TxFields } from "../types/transaction";
+import type { Transaction, Status, Category, TxFields, TimeSlot } from "../types/transaction";
 import { normalizeDeadline } from "../types/transaction";
 import type { ConvertInput, TransactionPatch } from "../data/repository";
 import { collectSubtreeIds, mergeSnapshotsForRestore } from "../services/transactionService";
+import {
+  computeNextDueAfterComplete,
+  computeNextDueAfterSkip,
+  fmtLocalDate,
+  isHabitTx,
+  parseRepeatRule,
+  parseSkips,
+  serializeSkips,
+} from "../services/habitService";
 import { pushReminderCards, reminderCardOf } from "../services/reminders";
 import type { ReminderCard } from "../services/reminderCards";
+import { showToast } from "../toast";
 
 // 生成当前 ISO 时间；用于完成时间、归档时间等字段
 const nowISO = () => new Date().toISOString();
@@ -40,8 +50,10 @@ interface TxStore {
   convertInbox: (id: number, input: ConvertInput) => Promise<void>;
   addChild: (parentId: number, input: TxFields) => Promise<void>;
   updateTx: (id: number, patch: TransactionPatch) => Promise<void>;
-  // 列表/树的勾选框：在 completed 与 active 之间切换（Project 子任务即时联动父壳）。
+  // 1.3.0：一刀切完成（带 5 秒撤销 toast）；习惯隐身并写历史；Project 子任务保留进度、全完自动归档。
   toggleComplete: (id: number) => Promise<void>;
+  // 1.3.0：日历型习惯跳过本次（带 5 秒撤销）。
+  skipHabit: (id: number) => Promise<void>;
   // 1.1.11：物理删除（连带整棵子树），返回被删快照列表供 5 秒撤销条重插。
   deleteTx: (id: number) => Promise<Transaction[]>;
   // 1.1.11：撤销物理删除——将快照按原 id 重新插回 SQLite 并刷新列表。
@@ -49,12 +61,23 @@ interface TxStore {
   // 1.1.11：批量归档（写 archived_at 移出工作视图）/ 撤销归档。
   archiveIds: (ids: number[]) => Promise<void>;
   unarchiveIds: (ids: number[]) => Promise<void>;
-  createTx: (input: TxFields & { category: Category | null; status?: Status }) => Promise<void>;
+  createTx: (
+    input: TxFields & {
+      category: Category | null;
+      status?: Status;
+      time_slot?: TimeSlot;
+      repeat_rule?: string | null;
+      next_due_date?: string | null;
+    },
+  ) => Promise<void>;
   reorder: (ids: number[]) => Promise<void>;
-  // 1.1.3：拖拽中 UI 态（TrashDrop 显隐 + 悬停垃圾桶高亮），由拖拽钩子写入。
+  // 1.3.0：Next 视图专用排序（写 next_order_index，不覆盖 Project 子任务 order_index）
+  reorderNext: (ids: number[]) => Promise<void>;
+  // 1.1.3：拖拽中 UI 态（TrashDrop / FocusDrop 显隐与高亮），由拖拽钩子写入。
   dragActive: boolean;
   dragOnTrash: boolean;
-  setDragUI: (patch: { active?: boolean; onTrash?: boolean }) => void;
+  dragOnFocus: boolean;
+  setDragUI: (patch: { active?: boolean; onTrash?: boolean; onFocus?: boolean }) => void;
   normalizeDeadlines: () => Promise<void>;
   autoPromoteWaiting: () => Promise<void>;
   checkReminders: () => Promise<void>;
@@ -68,6 +91,7 @@ export const useTxStore = create<TxStore>((set, get) => ({
   error: null,
   dragActive: false,
   dragOnTrash: false,
+  dragOnFocus: false,
 
   loadInbox: async () => {
     set({ loading: true, error: null });
@@ -184,45 +208,162 @@ export const useTxStore = create<TxStore>((set, get) => ({
     }));
   },
 
-  // 勾选框切换：已完成 ↔ 进行中。
-  // 1.1.11（Q10）：Project 子任务全部完成时即时把父 Project 标为 completed；
-  // 取消勾选任意子任务时即时把父 Project 退回 active。
+  // 1.3.0：一刀切完成（带 5 秒撤销 toast）。
+  // - 习惯：写入一条已归档 completed 打卡记录进历史，原习惯推进 next_due_date 并恢复规则默认时段。
+  // - Project 子任务：保留在 Project 视图展示进度，禁用原地取消；全部子任务完成时整项目自动归档。
+  // - 普通顶层事务：直接写 status='completed' + archived_at 移出工作视图。
   toggleComplete: async (id) => {
     const t = get().active.find((x) => x.id === id);
     if (!t) return;
     const now = nowISO();
-    const patch: TransactionPatch =
-      t.status === "completed"
-        ? { status: "active", completed_time: null, clear_completed: true }
-        : { status: "completed", completed_time: now };
-    const updated = await transactionRepo.update(id, patch);
-    let nextActive = get().active.map((x) => (x.id === id ? updated : x));
-    set({ active: nextActive });
 
-    // 若是 Project 子任务，即时同步父 Project 的完成状态
-    if (updated.parent_id != null) {
+    // 1. 习惯打卡
+    if (isHabitTx(t)) {
+      const rule = parseRepeatRule(t.repeat_rule)!;
+      const prevDue = t.next_due_date;
+      const prevSlot = t.time_slot;
+      const logRow = await transactionRepo.create({
+        title: t.title,
+        note: t.note,
+        category: "next_action",
+        status: "completed",
+        parent_id: t.id,
+        time_slot: t.time_slot,
+        repeat_rule: t.repeat_rule,
+        completed_time: now,
+        archived_at: now,
+      });
+      const nextHistory = [logRow, ...get().history];
+      const nextDue = computeNextDueAfterComplete(t, nextHistory, new Date());
+      const updatedHabit = await transactionRepo.update(t.id, {
+        next_due_date: nextDue,
+        time_slot: rule.defaultSlot,
+      });
+      set((s) => ({
+        active: s.active.map((x) => (x.id === t.id ? updatedHabit : x)),
+        history: nextHistory,
+      }));
+      showToast("已完成", {
+        label: "撤销",
+        onClick: async () => {
+          await transactionRepo.hardDelete(logRow.id);
+          await get().updateTx(t.id, {
+            ...(prevDue ? { next_due_date: prevDue } : { clear_next_due_date: true }),
+            time_slot: prevSlot,
+          });
+          await get().loadHistory();
+        },
+      });
+      return;
+    }
+
+    // 2. Project 子任务（特例：不允许原地取消，只能通过 5 秒撤销条撤回）
+    if (t.parent_id != null) {
+      if (t.status === "completed") return;
+      const prevShowInNext = t.show_in_next;
+      const updated = await transactionRepo.update(id, {
+        status: "completed",
+        completed_time: now,
+        show_in_next: false,
+      });
+      const nextActive = get().active.map((x) => (x.id === id ? updated : x));
+      set({ active: nextActive });
+
       const parent = nextActive.find((x) => x.id === updated.parent_id);
       if (parent && parent.category === "project") {
         const siblings = nextActive.filter((x) => x.parent_id === parent.id);
         const allDone = siblings.length > 0 && siblings.every((c) => c.status === "completed");
-        if (allDone && parent.status !== "completed") {
-          const doneParent = await transactionRepo.update(parent.id, {
+        if (allDone) {
+          await transactionRepo.update(parent.id, {
             status: "completed",
             completed_time: now,
           });
-          nextActive = get().active.map((x) => (x.id === parent.id ? doneParent : x));
-          set({ active: nextActive });
-        } else if (!allDone && parent.status === "completed") {
-          const reopenedParent = await transactionRepo.update(parent.id, {
-            status: "active",
-            completed_time: null,
-            clear_completed: true,
+          const groupIds = [parent.id, ...siblings.map((c) => c.id)];
+          await get().archiveIds(groupIds);
+          showToast("项目已完成", {
+            label: "撤销",
+            onClick: async () => {
+              await get().unarchiveIds(groupIds);
+              await get().updateTx(parent.id, {
+                status: "active",
+                clear_completed: true,
+              });
+              await get().updateTx(id, {
+                status: "active",
+                clear_completed: true,
+                show_in_next: prevShowInNext,
+              });
+            },
           });
-          nextActive = get().active.map((x) => (x.id === parent.id ? reopenedParent : x));
-          set({ active: nextActive });
+          return;
         }
       }
+      showToast("已完成", {
+        label: "撤销",
+        onClick: async () => {
+          await get().updateTx(id, {
+            status: "active",
+            clear_completed: true,
+            show_in_next: prevShowInNext,
+          });
+        },
+      });
+      return;
     }
+
+    // 3. 普通顶层事务：一刀切直接归档移出列表 + 5 秒撤销
+    if (t.status === "completed") return;
+    await transactionRepo.update(id, {
+      status: "completed",
+      completed_time: now,
+      archived_at: now,
+    });
+    set((s) => ({ active: s.active.filter((x) => x.id !== id) }));
+    showToast("已完成", {
+      label: "撤销",
+      onClick: async () => {
+        await transactionRepo.update(id, {
+          status: "active",
+          clear_completed: true,
+          clear_archived: true,
+        });
+        await get().loadActive();
+      },
+    });
+  },
+
+  skipHabit: async (id) => {
+    const t = get().active.find((x) => x.id === id);
+    if (!t) return;
+    const rule = parseRepeatRule(t.repeat_rule);
+    if (!rule) return;
+    const today = fmtLocalDate(new Date());
+    const prevSkips = t.repeat_skips;
+    const prevDue = t.next_due_date;
+    const prevSlot = t.time_slot;
+    // 每日与日历型需要记录跳过日期以保护连击；周/月次数型仅推到明天隐身，不改目标
+    const recordSkip =
+      rule.kind === "daily" || rule.kind === "weekly_days" || rule.kind === "monthly_days";
+    const nextSkips = recordSkip
+      ? serializeSkips([...parseSkips(t.repeat_skips), today])
+      : t.repeat_skips;
+    const nextDue = computeNextDueAfterSkip(rule, new Date());
+    const updated = await transactionRepo.update(id, {
+      ...(nextSkips ? { repeat_skips: nextSkips } : { clear_repeat_skips: true }),
+      next_due_date: nextDue,
+      time_slot: rule.defaultSlot,
+    });
+    set((s) => ({ active: s.active.map((x) => (x.id === id ? updated : x)) }));
+    showToast("已跳过今日", {
+      label: "撤销",
+      onClick: async () => {
+        await get().updateTx(id, {
+          ...(prevSkips ? { repeat_skips: prevSkips } : { clear_repeat_skips: true }),
+          ...(prevDue ? { next_due_date: prevDue } : { clear_next_due_date: true }),
+          time_slot: prevSlot,
+        });
+      },
+    });
   },
 
   // 1.1.11：物理删除（连带整棵子树），返回删除前的快照列表供 5 秒撤销条重插。
@@ -280,6 +421,9 @@ export const useTxStore = create<TxStore>((set, get) => ({
         }),
         category: input.category,
         status: input.status ?? "active",
+        time_slot: input.time_slot ?? "none",
+        repeat_rule: input.repeat_rule ?? null,
+        next_due_date: input.next_due_date ?? null,
       });
       if (input.status === "inbox") {
         set({ inbox: [created, ...get().inbox] });
@@ -311,10 +455,28 @@ export const useTxStore = create<TxStore>((set, get) => ({
     }
   },
 
+  reorderNext: async (ids) => {
+    try {
+      const map = new Map<number, number>();
+      for (let idx = 0; idx < ids.length; idx++) {
+        await transactionRepo.update(ids[idx], { next_order_index: idx });
+        map.set(ids[idx], idx);
+      }
+      set((s) => ({
+        active: s.active.map((t) =>
+          map.has(t.id) ? { ...t, next_order_index: map.get(t.id)! } : t,
+        ),
+      }));
+    } catch (e) {
+      set({ error: (e as Error).message });
+    }
+  },
+
   setDragUI: (patch) =>
     set((s) => ({
       dragActive: patch.active ?? s.dragActive,
       dragOnTrash: patch.onTrash ?? s.dragOnTrash,
+      dragOnFocus: patch.onFocus ?? s.dragOnFocus,
     })),
 
   normalizeDeadlines: async () => {

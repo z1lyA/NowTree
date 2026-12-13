@@ -48,6 +48,10 @@ function makeTransaction(input: Partial<Transaction> & { title: string }): Trans
     deleted_at: input.deleted_at ?? null,
     wait_auto_next: input.wait_auto_next ?? false,
     archived_at: input.archived_at ?? null,
+    repeat_rule: input.repeat_rule ?? null,
+    next_due_date: input.next_due_date ?? null,
+    repeat_skips: input.repeat_skips ?? null,
+    next_order_index: input.next_order_index ?? null,
   };
 }
 
@@ -90,6 +94,12 @@ export class MemoryTransactionRepository implements TransactionRepository {
       reminder_time: input.reminder_time ?? null,
       parent_id: input.parent_id ?? null,
       time_slot: input.time_slot ?? "none",
+      completed_time: input.completed_time ?? null,
+      archived_at: input.archived_at ?? null,
+      repeat_rule: input.repeat_rule ?? null,
+      next_due_date: input.next_due_date ?? null,
+      repeat_skips: input.repeat_skips ?? null,
+      next_order_index: input.next_order_index ?? null,
     });
     this.items.push(t);
     return t;
@@ -99,7 +109,17 @@ export class MemoryTransactionRepository implements TransactionRepository {
     const t = this.items.find((x) => x.id === id);
     if (!t) throw new Error(`Transaction ${id} not found`);
     // 把「清空标志」从 patch 中剥离并显式落实，避免它们作为杂散字段落到事务对象上。
-    const { clear_parent, clear_reminder, clear_note, clear_completed, clear_archived, ...rest } = patch;
+    const {
+      clear_parent,
+      clear_reminder,
+      clear_note,
+      clear_completed,
+      clear_archived,
+      clear_repeat_rule,
+      clear_next_due_date,
+      clear_repeat_skips,
+      ...rest
+    } = patch;
     // A3 修复：返回全新对象（展开 t 再叠加变更），而非原地 Object.assign 返回同一引用。
     const next: Transaction = { ...t, ...rest, updated_time: nowISO() };
     if (clear_note) next.note = null;
@@ -107,6 +127,9 @@ export class MemoryTransactionRepository implements TransactionRepository {
     if (clear_parent) next.parent_id = null;
     if (clear_completed) next.completed_time = null;
     if (clear_archived) next.archived_at = null;
+    if (clear_repeat_rule) next.repeat_rule = null;
+    if (clear_next_due_date) next.next_due_date = null;
+    if (clear_repeat_skips) next.repeat_skips = null;
     const idx = this.items.findIndex((x) => x.id === id);
     this.items[idx] = next;
     return next;

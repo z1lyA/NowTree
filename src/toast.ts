@@ -6,6 +6,7 @@ import type { ToastAction } from "./hooks/useToast";
 const TOAST_EVENT = "nowtree:toast";
 
 export function showToast(msg: string, action?: ToastAction) {
+  if (typeof window === "undefined") return;
   window.dispatchEvent(new CustomEvent(TOAST_EVENT, { detail: { msg, action } }));
 }
 

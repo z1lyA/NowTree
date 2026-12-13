@@ -34,6 +34,11 @@ export interface Transaction {
   deleted_at: string | null;
   // 1.1.11：归档时间戳（ISO8601）；非空时移出工作视图，但仍在历史中保留。
   archived_at: string | null;
+  // 1.3.0：习惯重复规则串、下次到期本地日期、跳过日期列表、Next 视图独立排序
+  repeat_rule: string | null;
+  next_due_date: string | null;
+  repeat_skips: string | null;
+  next_order_index: number | null;
 }
 
 // 新建/编辑事务时反复搬运的「可变业务字段」集合（C3：统一类型，避免 Data Clumps）。
@@ -302,6 +307,19 @@ export const PRIORITY_MAX = 5;
 export function byOrder(a: Transaction, b: Transaction): number {
   const ao = a.order_index;
   const bo = b.order_index;
+  if (ao != null && bo != null) return ao - bo;
+  if (ao != null) return -1;
+  if (bo != null) return 1;
+  if (a.created_time < b.created_time) return -1;
+  if (a.created_time > b.created_time) return 1;
+  return 0;
+}
+
+// 1.3.0：Next 视图专用排序（优先读 next_order_index，未设时回退 order_index），
+// 使 Next 拖拽不覆盖 Project 子任务在 Project 视图中的 order_index。
+export function byNextOrder(a: Transaction, b: Transaction): number {
+  const ao = a.next_order_index ?? a.order_index;
+  const bo = b.next_order_index ?? b.order_index;
   if (ao != null && bo != null) return ao - bo;
   if (ao != null) return -1;
   if (bo != null) return 1;

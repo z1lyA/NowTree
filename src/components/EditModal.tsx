@@ -19,6 +19,13 @@ import {
   type TxSnapshot,
 } from "../services/transactionService";
 import { showToast } from "../toast";
+import {
+  firstDueDateForRule,
+  formatRepeatRule,
+  parseRepeatRule,
+  type RepeatKind,
+  type RepeatRule,
+} from "../services/habitService";
 
 interface EditModalProps {
   tx: Transaction;
@@ -34,6 +41,15 @@ export default function EditModal({ tx, onClose, inbox, onDelete, hideCategory, 
   const { updateTx, deleteTx, restoreSnapshots, active } = useTxStore();
   const [confirmSubtree, setConfirmSubtree] = useState(false);
   const [parentId, setParentId] = useState<number | null>(tx.parent_id ?? null);
+  const existingRule = useMemo(() => parseRepeatRule(tx.repeat_rule), [tx.repeat_rule]);
+  const [repeatKind, setRepeatKind] = useState<"none" | RepeatKind>(existingRule?.kind ?? "none");
+  const [repeatCount, setRepeatCount] = useState<number>(existingRule?.count ?? 3);
+  const [repeatWeekDays, setRepeatWeekDays] = useState<number[]>(
+    existingRule?.kind === "weekly_days" && existingRule.days?.length ? existingRule.days : [1, 3, 5],
+  );
+  const [repeatMonthDays, setRepeatMonthDays] = useState<string>(
+    existingRule?.kind === "monthly_days" && existingRule.days?.length ? existingRule.days.join(",") : "15",
+  );
   const parentOptions = useMemo(() => parentCandidates(active, tx.id), [active, tx.id]);
   const descendantCount = useMemo(
     () => (inbox ? 0 : collectSubtreeIds(active, tx.id).length),
@@ -72,6 +88,48 @@ export default function EditModal({ tx, onClose, inbox, onDelete, hideCategory, 
       }
     }
 
+    // 1.3.0：普通任务转习惯（仅拦截含子任务的 Project）
+    let nextRule: RepeatRule | null = null;
+    if (!inbox && repeatKind !== "none") {
+      if (active.some((c) => c.parent_id === tx.id)) {
+        showToast("该项目下还有子任务，请先处理后再移动");
+        return;
+      }
+      const slot = existingRule?.defaultSlot ?? tx.time_slot ?? "none";
+      if (repeatKind === "daily") {
+        nextRule = { kind: "daily", defaultSlot: slot };
+      } else if (repeatKind === "weekly_count" || repeatKind === "monthly_count") {
+        const max = repeatKind === "weekly_count" ? 7 : 31;
+        nextRule = { kind: repeatKind, count: Math.max(1, Math.min(max, Math.round(repeatCount || 1))), defaultSlot: slot };
+      } else if (repeatKind === "weekly_days") {
+        nextRule = { kind: "weekly_days", days: repeatWeekDays, defaultSlot: slot };
+      } else {
+        const days = [...new Set(
+          repeatMonthDays
+            .split(/[,，\s]+/)
+            .map((s) => Number(s.trim()))
+            .filter((n) => Number.isInteger(n) && n >= 1 && n <= 31),
+        )].sort((a, b) => a - b);
+        nextRule = { kind: "monthly_days", days: days.length ? days : [1], defaultSlot: slot };
+      }
+    }
+    const nextRuleStr = nextRule ? formatRepeatRule(nextRule) : null;
+    const repeatPatch = nextRule
+      ? {
+          category: "next_action" as const,
+          clear_parent: tx.parent_id != null ? true : undefined,
+          show_in_next: false,
+          repeat_rule: nextRuleStr!,
+          next_due_date: tx.repeat_rule ? (tx.next_due_date ?? firstDueDateForRule(nextRule)) : firstDueDateForRule(nextRule),
+        }
+      : tx.repeat_rule
+        ? {
+            clear_repeat_rule: true,
+            clear_next_due_date: true,
+            clear_repeat_skips: true,
+          }
+        : {};
+
     const catPatch: Partial<Transaction> =
       attachTo != null
         ? attachToParentPatch(tx, attachTo, active)
@@ -100,7 +158,7 @@ export default function EditModal({ tx, onClose, inbox, onDelete, hideCategory, 
           reminder_time: v.reminderTime || null,
           parent_id: attachTo ?? tx.parent_id,
         };
-    const changed = !isSameSnapshot(txSnapshotOf(tx), nextSnap);
+    const changed = !isSameSnapshot(txSnapshotOf(tx), nextSnap) || (nextRuleStr ?? null) !== (tx.repeat_rule ?? null);
 
     if (inbox) {
       await updateTx(tx.id, { title: t, ...notePatch });
@@ -109,6 +167,7 @@ export default function EditModal({ tx, onClose, inbox, onDelete, hideCategory, 
         title: t,
         ...notePatch,
         ...catPatch,
+        ...repeatPatch,
         deadline_type: tx.deadline_type,
         deadline_date: tx.deadline_date,
         priority: v.priority,
@@ -129,6 +188,7 @@ export default function EditModal({ tx, onClose, inbox, onDelete, hideCategory, 
         title: t,
         ...notePatch,
         ...catPatch,
+        ...repeatPatch,
         deadline_type: dres.type,
         deadline_date: dres.date,
         priority: v.priority,
@@ -221,11 +281,83 @@ export default function EditModal({ tx, onClose, inbox, onDelete, hideCategory, 
           </button>
         }
         extraBody={
-          showNextToggle ? (
-            <div className="field inline-row">
-              <span>展示在 Next</span>
-              <NextToggleButton t={tx} />
-            </div>
+          !inbox ? (
+            <>
+              <div className="field">
+                <span>重复</span>
+                <select
+                  className="deadline-select"
+                  value={repeatKind}
+                  onChange={(e) => setRepeatKind(e.target.value as "none" | RepeatKind)}
+                >
+                  <option value="none">无</option>
+                  <option value="daily">每天</option>
+                  <option value="weekly_count">每周 N 次</option>
+                  <option value="monthly_count">每月 N 次</option>
+                  <option value="weekly_days">每周固定几天</option>
+                  <option value="monthly_days">每月固定几号</option>
+                </select>
+                {(repeatKind === "weekly_count" || repeatKind === "monthly_count") && (
+                  <div className="habit-count-input" style={{ marginTop: 6 }}>
+                    <input
+                      type="number"
+                      min={1}
+                      max={repeatKind === "weekly_count" ? 7 : 31}
+                      value={repeatCount}
+                      onChange={(e) => setRepeatCount(Number(e.target.value))}
+                    />
+                    <span>次</span>
+                  </div>
+                )}
+                {repeatKind === "weekly_days" && (
+                  <div className="habit-weekdays" style={{ marginTop: 6 }}>
+                    {[
+                      [1, "一"],
+                      [2, "二"],
+                      [3, "三"],
+                      [4, "四"],
+                      [5, "五"],
+                      [6, "六"],
+                      [7, "日"],
+                    ].map(([v, lbl]) => (
+                      <button
+                        key={v}
+                        type="button"
+                        className={`habit-day-btn ${repeatWeekDays.includes(v as number) ? "active" : ""}`}
+                        onClick={() =>
+                          setRepeatWeekDays((prev) =>
+                            prev.includes(v as number)
+                              ? prev.length > 1
+                                ? prev.filter((x) => x !== v)
+                                : prev
+                              : [...prev, v as number].sort((a, b) => a - b),
+                          )
+                        }
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {repeatKind === "monthly_days" && (
+                  <div className="habit-count-input" style={{ marginTop: 6 }}>
+                    <input
+                      type="text"
+                      value={repeatMonthDays}
+                      onChange={(e) => setRepeatMonthDays(e.target.value)}
+                      placeholder="1,15"
+                    />
+                    <span>号</span>
+                  </div>
+                )}
+              </div>
+              {showNextToggle && (
+                <div className="field inline-row">
+                  <span>展示在 Next</span>
+                  <NextToggleButton t={tx} />
+                </div>
+              )}
+            </>
           ) : undefined
         }
       />

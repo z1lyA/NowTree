@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useState, useRef, type ReactNode } from "react";
 import { appDataDir, join } from "@tauri-apps/api/path";
-import { listen } from "@tauri-apps/api/event";
+import { invoke } from "@tauri-apps/api/core";
+import { emit, listen } from "@tauri-apps/api/event";
 import InboxView from "./components/InboxView";
 import CategoryListView from "./components/CategoryListView";
 import ProjectListView from "./components/ProjectListView";
 import NextView from "./components/NextView";
+import HabitsView from "./components/HabitsView";
 import HistoryModal from "./components/HistoryModal";
 import TrashDrop from "./components/TrashDrop";
+import FocusDrop from "./components/FocusDrop";
 import ShortcutsModal from "./components/ShortcutsModal";
 import ThemeModal from "./components/ThemeModal";
 import DataModal from "./components/DataModal";
@@ -22,6 +25,7 @@ import { useShell } from "./hooks/useShell";
 import { useWeeklyReview } from "./hooks/useWeeklyReview";
 import { useDailyDigest } from "./hooks/useDailyDigest";
 import { resetStaleReminderMarksOnce } from "./utils/reminderMarks";
+import { isHabitDueToday, isHabitTx } from "./services/habitService";
 import { checkForUpdate, openReleasesPage } from "./services/updateCheck";
 import type { AvailableUpdate } from "./services/updateCheck";
 import {
@@ -32,8 +36,8 @@ import {
 } from "./hooks/useLifecycle";
 
 // 侧边栏导航 key。
-// inbox → InboxView；project → 专用 ProjectListView（树状）；next/waiting/someday → 通用 CategoryListView。
-type ViewKey = "inbox" | "next" | "project" | "waiting" | "someday";
+// inbox → InboxView；project → 专用 ProjectListView（树状）；habits → 习惯视图；next/waiting/someday → 通用列表。
+type ViewKey = "inbox" | "next" | "project" | "waiting" | "someday" | "habits";
 
 // 侧边栏导航图标（16x16 线性，统一风格）
 const NAV_ICONS: Record<ViewKey, ReactNode> = {
@@ -64,15 +68,21 @@ const NAV_ICONS: Record<ViewKey, ReactNode> = {
       <path d="M12 3l2.4 5.2L20 9l-4 4 .9 5.6L12 16l-4.9 2.6L8 13 4 9l5.6-.8z" />
     </svg>
   ),
+  habits: (
+    <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+      <path d="M4 12a8 8 0 0114-5.3M20 4v4h-4M20 12a8 8 0 01-14 5.3M4 20v-4h4" />
+    </svg>
+  ),
 };
 
-// 侧边栏导航项：inbox 固定；四类从 CATEGORY_META 派生 navLabel（C4：单一来源，新增类别只改一处）。
+// 侧边栏导航项：inbox 固定；四类从 CATEGORY_META 派生；第 6 项为习惯。
 const NAV: { key: ViewKey; label: string }[] = [
   { key: "inbox", label: "Inbox" },
   ...CATEGORIES.map((c) => ({
     key: (c === "next_action" ? "next" : c) as ViewKey,
     label: CATEGORY_META[c].navLabel,
   })),
+  { key: "habits", label: "习惯" },
 ];
 
 export default function App() {
@@ -91,6 +101,8 @@ export default function App() {
   // 1.1.7：检查更新。只有真发现新版本才挂弹窗；checkingUpdate 用来挡重复点击。
   const [updateFound, setUpdateFound] = useState<AvailableUpdate | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  // 1.3.0：最小启动悬浮窗开关状态（由 Rust 窗口状态同步）
+  const [focusOpen, setFocusOpen] = useState(false);
   // 1.1.5：数据就绪标记——每日摘要卡要等 active 读完再判断，避免误显示「暂无安排」。
   // 原「今日」启动弹窗已由右下角每日摘要卡接管（见 useDailyDigest），不再有自动弹窗。
   const [dataReady, setDataReady] = useState(false);
@@ -112,14 +124,18 @@ export default function App() {
     let project = 0;
     let waiting = 0;
     let someday = 0;
+    let habits = 0;
     for (const t of active) {
-      if ((t.category === "next_action" && t.parent_id === null) || t.show_in_next) next++;
+      if (isHabitTx(t)) habits++;
+      if (isHabitDueToday(t) && ((t.category === "next_action" && t.parent_id === null) || t.show_in_next)) {
+        next++;
+      }
       if (t.parent_id !== null) continue;
       if (t.category === "project") project++;
       else if (t.category === "waiting") waiting++;
       else if (t.category === "someday") someday++;
     }
-    return { inbox: inbox.length, next, project, waiting, someday };
+    return { inbox: inbox.length, next, project, waiting, someday, habits };
   }, [inbox.length, active]);
 
   // 0.1.19：toast / 主题 / 提醒扫描 / deadline 归一 抽离为独立 hook，降低 App 体积。
@@ -158,8 +174,11 @@ export default function App() {
     let unDataChanged: (() => void) | undefined;
     let unOpenView: (() => void) | undefined;
     let unReminderDue: (() => void) | undefined;
+    let unFocusState: (() => void) | undefined;
+    let unFocusComplete: (() => void) | undefined;
     (async () => {
       try {
+        setFocusOpen(await invoke<boolean>("is_focus_window_open"));
         unDataChanged = await listen("nowtree:data-changed", () => {
           void loadActive();
           void loadInbox();
@@ -170,6 +189,14 @@ export default function App() {
         unReminderDue = await listen("nowtree:reminder-due", () => {
           void checkReminders();
         });
+        unFocusState = await listen<boolean>("nowtree:focus-window-state", (e) => {
+          setFocusOpen(Boolean(e.payload));
+        });
+        unFocusComplete = await listen<number>("nowtree:focus-complete", (e) => {
+          void useTxStore.getState().toggleComplete(e.payload).then(() => {
+            void emit("nowtree:data-changed").catch(() => {});
+          });
+        });
       } catch {
         /* 非 Tauri 环境（浏览器预览）忽略 */
       }
@@ -178,6 +205,8 @@ export default function App() {
       unDataChanged?.();
       unOpenView?.();
       unReminderDue?.();
+      unFocusState?.();
+      unFocusComplete?.();
     };
   }, [loadActive, loadInbox, checkReminders]);
 
@@ -277,6 +306,7 @@ export default function App() {
         "3": "project",
         "4": "waiting",
         "5": "someday",
+        "6": "habits",
       };
       const v = map[e.key];
       if (v) {
@@ -324,7 +354,25 @@ export default function App() {
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <div className="brand">NowTree</div>
+        <div className="brand">
+          <span>NowTree</span>
+          <button
+            type="button"
+            className={`focus-launch-btn ${focusOpen ? "active" : ""}`}
+            onClick={() => {
+              if (focusOpen) {
+                void invoke("close_focus_window").catch(() => {});
+              } else {
+                void invoke("open_focus_window").catch((e) =>
+                  showToast("最小启动窗口打开失败：" + String(e)),
+                );
+              }
+            }}
+            title="打开/关闭最小启动悬浮窗"
+          >
+            最小启动
+          </button>
+        </div>
         <nav className="nav">
           {NAV.map((n) => (
             <a
@@ -352,7 +400,7 @@ export default function App() {
 
         {/* 左下角：版本 + 更多菜单（历史 / 主题 / 设置 / 更新） */}
         <div className="sidebar-foot">
-          <span className="num">v1.2.0</span>
+          <span className="num">v1.3.0</span>
           <div className="side-drop">
             <button
               ref={menuBtnRef}
@@ -363,71 +411,70 @@ export default function App() {
             >
               ···
             </button>
-            {menuOpen && (
-              <div ref={menuRef} className="side-menu">
-                <button
-                  className="side-menu-item"
-                  onClick={() => {
-                    setHistoryOpen(true);
-                    setMenuOpen(false);
-                  }}
-                >
-                  🕒 历史
-                </button>
-                <button
-                  className="side-menu-item"
-                  onClick={() => {
-                    setShortcutsOpen(true);
-                    setMenuOpen(false);
-                  }}
-                >
-                  ⌨ 快捷键
-                </button>
-                <div className="side-menu-sep" />
-                <button
-                  className="side-menu-item"
-                  onClick={() => {
-                    setThemeOpen(true);
-                    setMenuOpen(false);
-                  }}
-                >
-                  🎨 主题
-                </button>
-                <button
-                  className="side-menu-item"
-                  onClick={() => {
-                    setDataOpen(true);
-                    setMenuOpen(false);
-                  }}
-                >
-                  💾 数据管理
-                </button>
-                <button
-                  className="side-menu-item"
-                  onClick={() => {
-                    setSettingsOpen(true);
-                    setMenuOpen(false);
-                  }}
-                >
-                  ⚙ 设置
-                </button>
-                {/* 1.1.7：检查更新。放在「设置」下面——同属「维护类」动作，
-                    与上面「历史 / 快捷键 / 主题 / 数据管理」的操作类目分开。 */}
-                <button
-                  className="side-menu-item"
-                  onClick={() => void handleCheckUpdate()}
-                  disabled={checkingUpdate}
-                  title="从 GitHub 检查是否有新版本"
-                >
-                  🔄 检查更新
-                </button>
-                <div className="side-menu-sep" />
-                <div className="side-menu-version">v1.2.0 · 本地 SQLite</div>
-              </div>
-            )}
           </div>
         </div>
       </aside>
+      {/* 1.3.0：移出带 backdrop-filter + overflow-x:hidden 的 sidebar，避免固定定位弹窗被右侧裁切 */}
+      {menuOpen && (
+        <div ref={menuRef} className="side-menu">
+          <button
+            className="side-menu-item"
+            onClick={() => {
+              setHistoryOpen(true);
+              setMenuOpen(false);
+            }}
+          >
+            🕒 历史
+          </button>
+          <button
+            className="side-menu-item"
+            onClick={() => {
+              setShortcutsOpen(true);
+              setMenuOpen(false);
+            }}
+          >
+            ⌨ 快捷键
+          </button>
+          <div className="side-menu-sep" />
+          <button
+            className="side-menu-item"
+            onClick={() => {
+              setThemeOpen(true);
+              setMenuOpen(false);
+            }}
+          >
+            🎨 主题
+          </button>
+          <button
+            className="side-menu-item"
+            onClick={() => {
+              setDataOpen(true);
+              setMenuOpen(false);
+            }}
+          >
+            💾 数据管理
+          </button>
+          <button
+            className="side-menu-item"
+            onClick={() => {
+              setSettingsOpen(true);
+              setMenuOpen(false);
+            }}
+          >
+            ⚙ 设置
+          </button>
+          <button
+            className="side-menu-item"
+            onClick={() => void handleCheckUpdate()}
+            disabled={checkingUpdate}
+            title="从 GitHub 检查是否有新版本"
+          >
+            🔄 检查更新
+          </button>
+          <div className="side-menu-sep" />
+          <div className="side-menu-version">v1.3.0 · 本地 SQLite</div>
+        </div>
+      )}
       <main className="content">
         {view === "inbox" && <InboxView />}
         {view === "next" && (
@@ -436,6 +483,7 @@ export default function App() {
         {view === "project" && <ProjectListView />}
         {view === "waiting" && <CategoryListView category="waiting" />}
         {view === "someday" && <CategoryListView category="someday" />}
+        {view === "habits" && <HabitsView />}
       </main>
 
       {historyOpen && <HistoryModal onClose={() => setHistoryOpen(false)} />}
@@ -550,8 +598,11 @@ export default function App() {
           onClose={() => setUpdateFound(null)}
         />
       )}
-      {/* 1.1.3：拖拽删除垃圾桶——仅拖拽中显形，挂载于 App 顶层，五视图通用 */}
-      <TrashDrop />
+      {/* 1.1.3 / 1.3.0：底部居中对称投递口（仅拖拽中显形，最小启动窗口打开时双圆对称） */}
+      <div className="drop-dock">
+        <TrashDrop />
+        <FocusDrop focusOpen={focusOpen} />
+      </div>
       {toast && (
         <div className="toast">
           <span>{toast}</span>

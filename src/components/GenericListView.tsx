@@ -241,7 +241,7 @@ export default function GenericListView({ mode }: GenericListViewProps) {
         selMode={selMode}
         selectedCount={selected.size}
         onToggleSelMode={toggleSelMode}
-        showClean={!inboxMode}
+        showClean={false}
         cleanDisabled={cleanCount === 0}
         onClean={cleanCompleted}
         showSort={!inboxMode}

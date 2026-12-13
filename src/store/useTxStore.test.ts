@@ -88,7 +88,7 @@ describe("useTxStore 物理删除、快照撤销、归档与 Project 联动（1.
     expect(useTxStore.getState().active.filter((t) => ids.has(t.id)).length).toBe(3);
   });
 
-  it("Project 子任务全部勾完即时自动完成父壳，取消勾选子任务即时退回 active", async () => {
+  it("Project 子任务全部勾完即时自动完成父壳并整组归档；单个已勾子任务禁用原地取消", async () => {
     await useTxStore.getState().createTx({
       title: "联动项目",
       category: "project",
@@ -102,34 +102,70 @@ describe("useTxStore 物理删除、快照撤销、归档与 Project 联动（1.
     await useTxStore.getState().toggleComplete(kids[0].id);
     expect(useTxStore.getState().active.find((t) => t.id === parent.id)?.status).toBe("active");
 
-    await useTxStore.getState().toggleComplete(kids[1].id);
-    const parentDone = useTxStore.getState().active.find((t) => t.id === parent.id)!;
-    expect(parentDone.status).toBe("completed");
-    expect(parentDone.completed_time).toBeTruthy();
-
-    // 取消勾选其中一个子任务 → 父退回 active
+    // 禁用原地取消勾选
     await useTxStore.getState().toggleComplete(kids[0].id);
-    const parentReopened = useTxStore.getState().active.find((t) => t.id === parent.id)!;
-    expect(parentReopened.status).toBe("active");
-    expect(parentReopened.completed_time).toBeNull();
+    expect(useTxStore.getState().active.find((t) => t.id === kids[0].id)?.status).toBe("completed");
+
+    await useTxStore.getState().toggleComplete(kids[1].id);
+    // 全部子任务完成后整项目自动归档离开 active
+    expect(useTxStore.getState().active.some((t) => t.id === parent.id)).toBe(false);
+    await useTxStore.getState().loadHistory();
+    expect(useTxStore.getState().history.some((t) => t.id === parent.id)).toBe(true);
   });
 
-  it("归档移出工作视图但保留在历史中，撤销归档恢复回工作视图", async () => {
+  it("普通顶层事务勾选完成一刀切直接归档进历史", async () => {
     await useTxStore.getState().createTx({
-      title: "待归档任务",
+      title: "一刀切任务",
       category: "next_action",
       status: "active",
     });
-    const tx = useTxStore.getState().active.find((t) => t.title === "待归档任务")!;
+    const tx = useTxStore.getState().active.find((t) => t.title === "一刀切任务")!;
     await useTxStore.getState().toggleComplete(tx.id);
 
-    await useTxStore.getState().archiveIds([tx.id]);
     expect(useTxStore.getState().active.some((t) => t.id === tx.id)).toBe(false);
-
     await useTxStore.getState().loadHistory();
     expect(useTxStore.getState().history.some((t) => t.id === tx.id)).toBe(true);
+  });
 
-    await useTxStore.getState().unarchiveIds([tx.id]);
-    expect(useTxStore.getState().active.some((t) => t.id === tx.id)).toBe(true);
+  it("Next 拖拽排序只写 next_order_index，不覆盖 Project 子任务 order_index", async () => {
+    await useTxStore.getState().createTx({
+      title: "父项目",
+      category: "project",
+      status: "active",
+    });
+    const parent = useTxStore.getState().active.find((t) => t.title === "父项目")!;
+    await useTxStore.getState().addChild(parent.id, { title: "子1" });
+    await useTxStore.getState().addChild(parent.id, { title: "子2" });
+    const kids = useTxStore.getState().active.filter((t) => t.parent_id === parent.id);
+    await useTxStore.getState().reorder([kids[0].id, kids[1].id]);
+
+    await useTxStore.getState().reorderNext([kids[1].id, kids[0].id]);
+    const after0 = useTxStore.getState().active.find((t) => t.id === kids[0].id)!;
+    const after1 = useTxStore.getState().active.find((t) => t.id === kids[1].id)!;
+    expect(after0.order_index).toBe(0);
+    expect(after1.order_index).toBe(1);
+    expect(after1.next_order_index).toBe(0);
+    expect(after0.next_order_index).toBe(1);
+  });
+
+  it("习惯在 Next 拖改时段只影响当次，完成后推进到期并恢复规则默认时段", async () => {
+    await useTxStore.getState().createTx({
+      title: "夜跑",
+      category: "next_action",
+      status: "active",
+      time_slot: "evening",
+      repeat_rule: "weekly_count:3@evening",
+      next_due_date: "2026-12-10",
+    });
+    const habit = useTxStore.getState().active.find((t) => t.title === "夜跑")!;
+    // 模拟在 Next 拖到早时段
+    await useTxStore.getState().updateTx(habit.id, { time_slot: "morning" });
+    expect(useTxStore.getState().active.find((t) => t.id === habit.id)?.time_slot).toBe("morning");
+
+    // 勾选完成 → 恢复规则默认晚时段并写入历史打卡
+    await useTxStore.getState().toggleComplete(habit.id);
+    const after = useTxStore.getState().active.find((t) => t.id === habit.id)!;
+    expect(after.time_slot).toBe("evening");
+    expect(after.next_due_date).not.toBe("2026-12-10");
   });
 });

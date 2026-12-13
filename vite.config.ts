@@ -23,6 +23,7 @@ export default defineConfig({
       input: {
         main: "index.html",
         reminder: "reminder.html",
+        focus: "focus.html",
       },
     },
   },

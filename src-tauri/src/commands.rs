@@ -30,6 +30,12 @@ pub struct NewTransactionInput {
     pub parent_id: Option<i64>,
     pub time_slot: Option<String>,
     pub sync_id: Option<String>, // 0.1.19：可前端带；缺省时后端生成 UUID
+    pub completed_time: Option<String>,
+    pub archived_at: Option<String>,
+    pub repeat_rule: Option<String>,
+    pub next_due_date: Option<String>,
+    pub repeat_skips: Option<String>,
+    pub next_order_index: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -63,6 +69,13 @@ pub struct PatchInput {
     pub reminder_time: Option<String>,
     pub reminder_done: Option<i64>,
     pub wait_auto_next: Option<i64>,
+    pub repeat_rule: Option<String>,
+    pub clear_repeat_rule: Option<bool>,
+    pub next_due_date: Option<String>,
+    pub clear_next_due_date: Option<bool>,
+    pub repeat_skips: Option<String>,
+    pub clear_repeat_skips: Option<bool>,
+    pub next_order_index: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -81,7 +94,7 @@ pub struct ConvertInput {
 const SELECT_COLS: &str = "id, title, note, category, status, deadline_type, \
 deadline_date, priority, created_time, completed_time, updated_time, \
 parent_id, show_in_next, deleted, order_index, reminder_time, reminder_done, time_slot, \
-sync_id, deleted_at, wait_auto_next, archived_at";
+sync_id, deleted_at, wait_auto_next, archived_at, repeat_rule, next_due_date, repeat_skips, next_order_index";
 
 fn row_to_tx(row: &rusqlite::Row) -> Transaction {
     Transaction {
@@ -107,6 +120,10 @@ fn row_to_tx(row: &rusqlite::Row) -> Transaction {
         deleted_at: row.get(19).unwrap(),
         wait_auto_next: row.get(20).unwrap(),
         archived_at: row.get(21).unwrap(),
+        repeat_rule: row.get(22).unwrap(),
+        next_due_date: row.get(23).unwrap(),
+        repeat_skips: row.get(24).unwrap(),
+        next_order_index: row.get(25).unwrap(),
     }
 }
 
@@ -208,8 +225,8 @@ pub fn create_transaction(
     let sync_id = input.sync_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     conn.execute(
         "INSERT INTO transactions \
-         (title, note, category, status, deadline_type, deadline_date, priority, reminder_time, time_slot, sync_id, created_time, parent_id) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+         (title, note, category, status, deadline_type, deadline_date, priority, reminder_time, time_slot, sync_id, created_time, parent_id, completed_time, archived_at, repeat_rule, next_due_date, repeat_skips, next_order_index) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
         params![
             title,
             input.note,
@@ -222,7 +239,13 @@ pub fn create_transaction(
             time_slot,
             sync_id,
             now,
-            input.parent_id
+            input.parent_id,
+            input.completed_time,
+            input.archived_at,
+            input.repeat_rule,
+            input.next_due_date,
+            input.repeat_skips,
+            input.next_order_index
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -312,6 +335,24 @@ pub fn update_transaction(
     }
     if let Some(v) = patch.wait_auto_next {
         add!("wait_auto_next", v);
+    }
+    if let Some(true) = patch.clear_repeat_rule {
+        add!("repeat_rule", Option::<String>::None);
+    } else if let Some(v) = patch.repeat_rule {
+        add!("repeat_rule", v);
+    }
+    if let Some(true) = patch.clear_next_due_date {
+        add!("next_due_date", Option::<String>::None);
+    } else if let Some(v) = patch.next_due_date {
+        add!("next_due_date", v);
+    }
+    if let Some(true) = patch.clear_repeat_skips {
+        add!("repeat_skips", Option::<String>::None);
+    } else if let Some(v) = patch.repeat_skips {
+        add!("repeat_skips", v);
+    }
+    if let Some(v) = patch.next_order_index {
+        add!("next_order_index", v);
     }
     add!("updated_time", chrono::Utc::now().to_rfc3339());
 
@@ -413,8 +454,8 @@ pub fn restore_snapshots(state: State<Db>, rows: Vec<ImportRow>) -> Result<(), S
              (id, title, note, category, status, deadline_type, deadline_date, priority, \
               created_time, completed_time, updated_time, parent_id, show_in_next, deleted, \
               order_index, reminder_time, reminder_done, time_slot, sync_id, deleted_at, \
-              wait_auto_next, archived_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
+              wait_auto_next, archived_at, repeat_rule, next_due_date, repeat_skips, next_order_index) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
             params![
                 r.id,
                 r.title,
@@ -438,6 +479,10 @@ pub fn restore_snapshots(state: State<Db>, rows: Vec<ImportRow>) -> Result<(), S
                 r.deleted_at,
                 r.wait_auto_next.unwrap_or(0),
                 r.archived_at,
+                r.repeat_rule,
+                r.next_due_date,
+                r.repeat_skips,
+                r.next_order_index,
             ],
         ) {
             let _ = conn.execute_batch("ROLLBACK");
@@ -618,6 +663,10 @@ pub struct ImportRow {
     pub deleted_at: Option<String>, // 0.1.19
     pub wait_auto_next: Option<i64>, // 1.0.2
     pub archived_at: Option<String>, // 1.1.11（旧备份缺省为 None）
+    pub repeat_rule: Option<String>, // 1.3.0
+    pub next_due_date: Option<String>, // 1.3.0
+    pub repeat_skips: Option<String>, // 1.3.0
+    pub next_order_index: Option<i64>, // 1.3.0
 }
 
 // 导入文件信封：0.2.0 起导出为 { exported_at, transactions }，便于导入时显示真实备份日期。
@@ -824,8 +873,8 @@ pub fn import_data(state: State<Db>, path: String) -> Result<ImportResult, Strin
              (id, title, note, category, status, deadline_type, deadline_date, priority, \
               created_time, completed_time, updated_time, parent_id, show_in_next, deleted, \
               order_index, reminder_time, reminder_done, time_slot, sync_id, deleted_at, \
-              wait_auto_next, archived_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
+              wait_auto_next, archived_at, repeat_rule, next_due_date, repeat_skips, next_order_index) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
             params![
                 r.id,
                 r.title,
@@ -848,7 +897,11 @@ pub fn import_data(state: State<Db>, path: String) -> Result<ImportResult, Strin
                 r.sync_id,
                 r.deleted_at,
                 r.wait_auto_next.unwrap_or(0),
-                r.archived_at
+                r.archived_at,
+                r.repeat_rule,
+                r.next_due_date,
+                r.repeat_skips,
+                r.next_order_index,
             ],
         ) {
             let _ = conn.execute_batch("ROLLBACK");

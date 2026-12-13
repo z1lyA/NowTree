@@ -13,6 +13,8 @@ import {
   isBeyondThreshold,
 } from "./dragUtils";
 import { useTxStore } from "../store/useTxStore";
+import { addToFocusList } from "../utils/focusList";
+import { showToast } from "../toast";
 
 // 基于 Pointer Events 的列表拖拽排序（不依赖 HTML5 原生 DnD，规避 WebView 里"禁止"光标）。
 // 0.1.9：去掉拖拽手柄，改为「长按整条」触发。
@@ -115,7 +117,7 @@ export function useListDrag() {
       let timer: number | null = null;
       let rafId: number | null = null;
       const lastEv = { ev: null as PointerEvent | null, x: startX, y: startY };
-      const disabledCats = new Set(opts?.disabledCats ?? ["inbox"]);
+      const disabledCats = new Set([...(opts?.disabledCats ?? ["inbox"]), "habits"]);
 
       // 清理悬停高亮（跨类别 / 改父 两类落点的 classList 由本钩子托管）
       const clearHover = () => {
@@ -229,7 +231,7 @@ export function useListDrag() {
         if (opts?.onTrash) {
           const trashEl = under?.closest("[data-trash]") as HTMLElement | null;
           if (trashEl) {
-            useTxStore.getState().setDragUI({ onTrash: true });
+            useTxStore.getState().setDragUI({ onTrash: true, onFocus: false });
             clearHover();
             setOverIdx(null);
             setOverHalf(null);
@@ -238,6 +240,17 @@ export function useListDrag() {
           // 离开垃圾桶：复位高亮（值不变不触发重渲染）
           useTxStore.getState().setDragUI({ onTrash: false });
         }
+
+        // 1.3.0：拖到「最小启动」悬浮投递口（仅最小启动窗口打开时渲染）
+        const focusEl = under?.closest("[data-focus-drop]") as HTMLElement | null;
+        if (focusEl) {
+          useTxStore.getState().setDragUI({ onFocus: true });
+          clearHover();
+          setOverIdx(null);
+          setOverHalf(null);
+          return;
+        }
+        useTxStore.getState().setDragUI({ onFocus: false });
 
         // 跨类别：左侧导航栏（data-cat）作为落点，高亮它并清空行级指示
         if (opts?.allowCrossCat) {
@@ -297,6 +310,16 @@ export function useListDrag() {
                 cleanup();
                 return;
               }
+            }
+            // 1.3.0：松手在「最小启动」投递口 → 加入最小启动窗口
+            const focusEl = (document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null)?.closest(
+              "[data-focus-drop]",
+            ) as HTMLElement | null;
+            if (focusEl) {
+              const added = addToFocusList(did);
+              showToast(added ? "已加入最小启动" : "已在最小启动中");
+              cleanup();
+              return;
             }
             // 跨类别优先：松手在导航栏 → 改类别（禁用的项不响应）
             if (opts?.allowCrossCat) {
@@ -380,8 +403,8 @@ export function useListDrag() {
         setOverHalf(null);
         setDragPos(null);
         exitDragVisuals();
-        // 1.1.3：复位拖拽 UI 态 → 垃圾桶悬浮窗隐藏
-        useTxStore.getState().setDragUI({ active: false, onTrash: false });
+        // 1.1.3：复位拖拽 UI 态 → 垃圾桶与最小启动悬浮窗隐藏
+        useTxStore.getState().setDragUI({ active: false, onTrash: false, onFocus: false });
       }
 
       timer = window.setTimeout(begin, LONG_PRESS_MS);

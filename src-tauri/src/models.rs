@@ -26,4 +26,8 @@ pub struct Transaction {
     pub deleted_at: Option<String>, // 0.1.19：软删除时间戳（ISO8601），deleted=1 时记录何时删
     pub wait_auto_next: i64, // 1.0.2：waiting 到期自动进 Next 后标记，避免重复触发
     pub archived_at: Option<String>, // 1.1.11：归档时间戳（ISO8601），非空则不出现在工作视图
+    pub repeat_rule: Option<String>, // 1.3.0：习惯重复规则串
+    pub next_due_date: Option<String>, // 1.3.0：习惯下次到期本地日期 YYYY-MM-DD
+    pub repeat_skips: Option<String>, // 1.3.0：习惯跳过日期列表（JSON 数组）
+    pub next_order_index: Option<i64>, // 1.3.0：Next 视图独立排序序号
 }

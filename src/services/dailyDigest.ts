@@ -7,7 +7,8 @@
 // 时段沿用「设置 → 时段分界线」（src/utils/slotBounds.ts）：由 currentClockSlot() 决定当前是
 // 早 / 午 / 晚 / 休息；卡片只列「当前时段」的未完成事务，筛选规则与原启动弹窗逐字一致。
 import type { Transaction } from "../types/transaction";
-import { byOrder } from "../types/transaction";
+import { byNextOrder } from "../types/transaction";
+import { isHabitDueToday } from "./habitService";
 import type { ClockSlot } from "../utils/clock";
 import { dailyQuote } from "../data/quotes";
 import { localDateKey } from "../utils/weeklyReview";
@@ -35,11 +36,12 @@ export function tasksForClockSlot(
     .filter(
       (t) =>
         t.status !== "completed" &&
+        isHabitDueToday(t) &&
         ((t.category === "next_action" && t.parent_id === null) ||
           t.show_in_next) &&
         t.time_slot === slot,
     )
-    .sort(byOrder);
+    .sort(byNextOrder);
 }
 
 // 「今天是 2026年11月3日 星期二」——创建卡片时定格，跨零点也不会和标题打架。

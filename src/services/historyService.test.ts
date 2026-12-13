@@ -30,6 +30,10 @@ function mkTx(partial: Partial<Transaction> & { id: number; title: string }): Tr
     sync_id: null,
     deleted_at: null,
     archived_at: null,
+    repeat_rule: null,
+    next_due_date: null,
+    repeat_skips: null,
+    next_order_index: null,
     ...partial,
   };
 }

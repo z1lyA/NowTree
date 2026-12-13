@@ -24,9 +24,9 @@ export interface HistoryDayGroup {
 }
 
 // 判定一条历史记录是否属于习惯。
-// 本期按旧版残留 category='habit' 识别；1.3.0 引入 repeat_rule 后再并入。
+// 1.3.0：凡带 repeat_rule 的打卡/完成记录均属习惯（同时兼容旧版残留 category='habit'）。
 export function isHabitRecord(t: Transaction): boolean {
-  return (t.category as string | null) === "habit";
+  return Boolean(t.repeat_rule) || (t.category as string | null) === "habit";
 }
 
 // 取历史记录用于归类与排序的时间（优先 completed_time，缺失依次回退 updated_time / created_time）。
@@ -38,11 +38,11 @@ export function historyTimestampOf(t: Transaction): Date {
 
 // 历史行显示的类别名：按用户确认（Q11），即使是 Project 子任务也统一显示 "Project"。
 export function historyCategoryLabel(t: Transaction): string {
+  if (isHabitRecord(t)) return "习惯";
   if (t.parent_id != null) return CATEGORY_LABELS.project;
   if (t.category && t.category in CATEGORY_LABELS) {
     return CATEGORY_LABELS[t.category];
   }
-  if (isHabitRecord(t)) return "习惯";
   return "Inbox";
 }
 

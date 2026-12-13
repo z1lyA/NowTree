@@ -289,6 +289,7 @@ export default function ProjectListView() {
         selMode={selMode}
         selectedCount={selected.size}
         onToggleSelMode={toggleSelModeLocal}
+        showClean={false}
         cleanDisabled={cleanCount === 0}
         onClean={cleanCompleted}
         onSort={applySort}
@@ -503,6 +504,7 @@ export default function ProjectListView() {
                         selected={selected.has(c.id)}
                         onToggleSelect={() => toggleSel(c.id)}
                         done={c.status === "completed"}
+                        doneDisabled={c.status === "completed"}
                         onToggleDone={() => {
                           toggleComplete(c.id);
                         }}
