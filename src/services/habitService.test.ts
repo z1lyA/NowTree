@@ -148,9 +148,18 @@ describe("habitService 惰性进度、隐身与连续达标", () => {
     expect(p.unit).toBe("月");
   });
 
-  it("隐身判断：next_due_date 大于今天返回 false", () => {
+  it("隐身判断：next_due_date 大于今天返回 false；日历型跨天未做自动隐身", () => {
     const h = mkHabit({ next_due_date: "2026-12-10" });
     expect(isHabitDueToday(h, "2026-12-09")).toBe(false);
     expect(isHabitDueToday(h, "2026-12-10")).toBe(true);
+
+    // 周日（2026-12-13）设置的每周日习惯，周日未做，到周一（2026-12-14）自动隐身
+    const sundayHabit = mkHabit({
+      repeat_rule: "weekly_days:7",
+      next_due_date: "2026-12-13",
+    });
+    expect(isHabitDueToday(sundayHabit, "2026-12-13")).toBe(true);
+    expect(isHabitDueToday(sundayHabit, "2026-12-14")).toBe(false);
+    expect(isHabitDueToday(sundayHabit, "2026-12-20")).toBe(true);
   });
 });

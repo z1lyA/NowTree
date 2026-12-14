@@ -183,13 +183,18 @@ export function isCalendarHabit(rule: RepeatRule): boolean {
   return rule.kind === "weekly_days" || rule.kind === "monthly_days";
 }
 
-// 隐身判断：next_due_date 晚于今日（本地日期）时在 Next 中隐藏
+// 隐身判断：next_due_date 晚于今日时隐藏；日历型还需今日命中规则指定日，跨天未做自动隐身
 export function isHabitDueToday(
   t: Pick<Transaction, "repeat_rule" | "next_due_date">,
   today: string = fmtLocalDate(new Date()),
 ): boolean {
-  if (!isHabitTx(t)) return true;
-  return !t.next_due_date || t.next_due_date <= today;
+  const rule = parseRepeatRule(t.repeat_rule);
+  if (!rule) return true;
+  if (t.next_due_date && t.next_due_date > today) return false;
+  if (isCalendarHabit(rule)) {
+    return isScheduledOn(rule, parseLocalDate(today));
+  }
+  return true;
 }
 
 export function parseSkips(raw: string | null | undefined): string[] {

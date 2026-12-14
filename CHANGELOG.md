@@ -4,6 +4,26 @@
 
 ---
 
+## 1.3.1（2026-12-14）
+
+本次为 **1.3.0 体验收口与补丁版本**：增强 Next 三时段视觉区分度，修复习惯跨天自动隐身、详情重复跳过与删除习惯误删历史打卡的问题，并抬高底部 Toast 位置。
+
+### 优化
+- **Next 三时段视觉区分度（方案 A）**：早 / 午 / 晚时段（主展开区与底部缩略卡）新增日出 / 太阳 / 弯月线性图标与微色左竖线。
+- **Toast 位置抬高**：`.toast` 从 `bottom: 28px` 抬高至 `bottom: 84px`，避开底部新建 FAB 与拖拽投递口。
+- **习惯详情「跳过今日」防重复点击**：习惯今日已跳过或已完成时，按钮自动置灰禁用并显示「今日已跳过 / 今日已完成」。
+
+### 修复
+- **日历型习惯跨天自动隐身**：`isHabitDueToday` 对日历型习惯增加「今日命中规则指定日」校验，某指定日未做也未跳过时，次日自动从 Next 隐身直到下个指定日。
+- **删除习惯保留历史打卡记录**：物理删除带 `repeat_rule` 的习惯本体前，自动解除其 `status='completed'` 打卡子记录的 `parent_id` 关联，历史记录完整保留在「历史」与未来 Stats 中。
+
+### 工程
+- 调整：`src/services/habitService.ts`、`src/services/habitService.test.ts`、`src/components/{NextView,HabitDetailModal}.tsx`、`src/data/memoryRepo.ts`、`src/store/useTxStore.test.ts`、`src-tauri/src/commands.rs`、`src/styles/index.css`、`src/App.tsx`。
+- 版本号同步更新至 `1.3.1`（`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src/App.tsx`）。
+- 测试：前端 `vitest` 13 个文件 150 项全绿；`tsc --noEmit`、`npm run build`、`cargo build --manifest-path src-tauri/Cargo.toml` 全部通过。
+
+---
+
 ## 1.3.0（2026-12-13）
 
 本次是**习惯与专注（Habits & Minimal Launch）版本**：在单表 `transactions` 上落地次数型与日历型双模式习惯系统、一刀切勾选完成即归档（带 5 秒撤销）、独立「最小启动」悬浮小窗，并修复 Next 拖拽覆盖 Project 子任务排序的问题。

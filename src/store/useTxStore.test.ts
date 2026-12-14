@@ -168,4 +168,21 @@ describe("useTxStore 物理删除、快照撤销、归档与 Project 联动（1.
     expect(after.time_slot).toBe("evening");
     expect(after.next_due_date).not.toBe("2026-12-10");
   });
+
+  it("删除习惯本体时保留其历史完成打卡记录", async () => {
+    await useTxStore.getState().createTx({
+      title: "保留历史习惯",
+      category: "next_action",
+      status: "active",
+      repeat_rule: "daily",
+      next_due_date: "2026-12-13",
+    });
+    const habit = useTxStore.getState().active.find((t) => t.title === "保留历史习惯")!;
+    await useTxStore.getState().toggleComplete(habit.id);
+    await useTxStore.getState().deleteTx(habit.id);
+
+    expect(useTxStore.getState().active.some((t) => t.id === habit.id)).toBe(false);
+    await useTxStore.getState().loadHistory();
+    expect(useTxStore.getState().history.some((t) => t.title === "保留历史习惯")).toBe(true);
+  });
 });

@@ -3,8 +3,12 @@ import Modal from "./common/Modal";
 import { TIME_SLOT_LABELS, type Transaction } from "../types/transaction";
 import {
   computeHabitProgress,
+  fmtLocalDate,
   formatRepeatLabel,
+  habitCompletionDates,
+  isHabitDueToday,
   parseRepeatRule,
+  parseSkips,
 } from "../services/habitService";
 import { useTxStore } from "../store/useTxStore";
 import { showToast } from "../toast";
@@ -25,6 +29,17 @@ export default function HabitDetailModal({
   const { skipHabit, deleteTx, restoreSnapshots } = useTxStore();
   const rule = parseRepeatRule(habit.repeat_rule);
   const progress = computeHabitProgress(habit, history);
+  const today = fmtLocalDate(new Date());
+  const dueToday = isHabitDueToday(habit, today);
+  const doneToday = habitCompletionDates(habit, history).includes(today);
+  const skippedToday = parseSkips(habit.repeat_skips).includes(today);
+  const skipLabel = dueToday
+    ? "跳过今日"
+    : doneToday
+      ? "今日已完成"
+      : skippedToday
+        ? "今日已跳过"
+        : "今日已处理";
   const slot = rule?.defaultSlot ?? habit.time_slot;
   const metaText = `${rule ? formatRepeatLabel(rule) : "每天"}${
     slot !== "none" ? ` · ${TIME_SLOT_LABELS[slot]}` : ""
@@ -100,8 +115,13 @@ export default function HabitDetailModal({
           删除
         </button>
         <div className="habit-detail-right">
-          <button type="button" className="btn-secondary" onClick={() => void handleSkip()}>
-            跳过今日
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={!dueToday}
+            onClick={() => void handleSkip()}
+          >
+            {skipLabel}
           </button>
           <button type="button" className="btn-primary" onClick={onEdit}>
             编辑

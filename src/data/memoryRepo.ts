@@ -154,6 +154,13 @@ export class MemoryTransactionRepository implements TransactionRepository {
   }
 
   async hardDelete(id: number): Promise<Transaction[]> {
+    const root = this.items.find((t) => t.id === id);
+    // 1.3.1：删除习惯本体时保留其历史打卡记录（解除 completed 子记录的 parent_id 关联）
+    if (root?.repeat_rule) {
+      this.items = this.items.map((t) =>
+        t.parent_id === id && t.status === "completed" ? { ...t, parent_id: null } : t,
+      );
+    }
     const snapshots = this.collectSubtreeBfs(id).map((t) => ({ ...t }));
     const ids = new Set(snapshots.map((t) => t.id));
     this.items = this.items.filter((t) => !ids.has(t.id));

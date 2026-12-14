@@ -372,6 +372,21 @@ fn delete_subtree_in_conn(conn: &Connection, id: i64) -> Result<Vec<Transaction>
     conn.execute_batch("BEGIN IMMEDIATE").map_err(|e| e.to_string())?;
 
     let snapshots: Result<Vec<Transaction>, String> = (|| {
+        // 1.3.1：删除习惯本体时保留其历史打卡记录（解除 completed 子记录的 parent_id 关联）
+        let is_habit: bool = conn
+            .query_row(
+                "SELECT repeat_rule IS NOT NULL FROM transactions WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .unwrap_or(false);
+        if is_habit {
+            conn.execute(
+                "UPDATE transactions SET parent_id = NULL WHERE parent_id = ?1 AND status = 'completed'",
+                params![id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
         // 注意：CTE 列名用 sub_id 而非 id，避免与 SELECT_COLS 中的裸 id 列冲突（ambiguous column name: id）。
         let mut stmt = conn
             .prepare(&format!(

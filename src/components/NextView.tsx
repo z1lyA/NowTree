@@ -40,6 +40,26 @@ import { mergeSnapshotsForRestore } from "../services/transactionService";
 
 const SLOTS: TimeSlot[] = ["morning", "noon", "evening"];
 
+// 1.3.1：三时段线性图标（早日出 / 午太阳 / 晚弯月），配合微色左竖线增强区分度
+const SLOT_ICONS: Record<Exclude<TimeSlot, "none">, JSX.Element> = {
+  morning: (
+    <svg className="slot-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <path d="M12 2v4M4.93 10.93l2.83 2.83M19.07 10.93l-2.83 2.83M2 18h20M7 18a5 5 0 0 1 10 0" />
+    </svg>
+  ),
+  noon: (
+    <svg className="slot-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+    </svg>
+  ),
+  evening: (
+    <svg className="slot-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+    </svg>
+  ),
+};
+
 // 注意：LONG_PRESS_MS / DRAG_THRESHOLD / findScrollableAncestor / rowHalfOf / nearestRowEl
 // 已从本地拷贝改为从 ../hooks/dragUtils 引入（0.1.19 共享，消除与 useListDrag 的重复）。
 
@@ -734,10 +754,11 @@ export default function NextView({
         <section className="next-right">
           {/* 主展开时段：占满右栏剩余高度 */}
           <div
-            className={`next-slot-main ${overSlot === activeSlot ? "drop-over" : ""}`}
+            className={`next-slot-main slot-${activeSlot} ${overSlot === activeSlot ? "drop-over" : ""}`}
             data-slot={activeSlot}
           >
             <div className="next-panel-head">
+              {SLOT_ICONS[activeSlot as Exclude<TimeSlot, "none">]}
               <span>{TIME_SLOT_LABELS[activeSlot]}</span>
               <span className="next-panel-cnt">{slotItems[activeSlot].length}</span>
               {selMode && (
@@ -766,12 +787,13 @@ export default function NextView({
               return (
                 <div
                   key={slot}
-                  className={`next-mini-card ${overSlot === slot ? "drop-over" : ""}`}
+                  className={`next-mini-card slot-${slot} ${overSlot === slot ? "drop-over" : ""}`}
                   data-slot={slot}
                   onClick={() => setOpenSlot(slot)}
                   title={`点击展开「${TIME_SLOT_LABELS[slot]}」`}
                 >
                   <div className="next-panel-head">
+                    {SLOT_ICONS[slot as Exclude<TimeSlot, "none">]}
                     <span>{TIME_SLOT_LABELS[slot]}</span>
                     <span className="next-panel-cnt">{list.length}</span>
                   </div>

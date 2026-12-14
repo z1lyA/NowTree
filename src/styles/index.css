@@ -690,7 +690,7 @@ body.dragging-active .dropdown-menu {
 
 /* ===== 数据导入导出提示 toast ===== */
 .toast {
-  position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%);
+  position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%);
   z-index: 80; background: var(--bg-surface); color: var(--text);
   border: 1px solid var(--accent); border-radius: var(--radius-lg);
   padding: 10px 18px; font-size: var(--text-base); box-shadow: var(--shadow-lg);
@@ -1531,4 +1531,32 @@ body.dragging-active .dropdown-menu {
 }
 .focus-row-remove:hover {
   color: var(--danger);
+}
+
+/* ===== 1.3.1：Next 三时段视觉区分度（图标 + 微色左竖线）与禁用态 ===== */
+.next-panel-head .slot-icon {
+  flex-shrink: 0;
+  opacity: 0.9;
+}
+.next-slot-main.slot-morning,
+.next-mini-card.slot-morning {
+  box-shadow: inset 3px 0 0 0 rgba(214, 162, 94, 0.72);
+}
+.slot-morning .slot-icon { color: var(--warn); }
+
+.next-slot-main.slot-noon,
+.next-mini-card.slot-noon {
+  box-shadow: inset 3px 0 0 0 rgba(107, 152, 140, 0.78);
+}
+.slot-noon .slot-icon { color: var(--accent); }
+
+.next-slot-main.slot-evening,
+.next-mini-card.slot-evening {
+  box-shadow: inset 3px 0 0 0 rgba(126, 140, 224, 0.72);
+}
+.slot-evening .slot-icon { color: #7E8CE0; }
+
+.btn-secondary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
