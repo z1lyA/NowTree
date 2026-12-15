@@ -76,7 +76,7 @@ export default function HabitsView() {
     <section className="view habits-view">
       <header className="view-header">
         <div className="habits-header-left">
-          <h2>习惯</h2>
+          <h2>Habits</h2>
           <span className="habits-caliber">每周从周一起算</span>
         </div>
         <button

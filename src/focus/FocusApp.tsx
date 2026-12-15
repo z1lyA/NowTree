@@ -113,6 +113,8 @@ export default function FocusApp() {
   }
 
   function handleClose() {
+    saveFocusIds([]);
+    setItems([]);
     void invoke("close_focus_window").catch(() => {
       try {
         void getCurrentWindow().close();

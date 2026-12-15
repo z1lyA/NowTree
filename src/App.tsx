@@ -26,6 +26,7 @@ import { useWeeklyReview } from "./hooks/useWeeklyReview";
 import { useDailyDigest } from "./hooks/useDailyDigest";
 import { resetStaleReminderMarksOnce } from "./utils/reminderMarks";
 import { isHabitDueToday, isHabitTx } from "./services/habitService";
+import { saveFocusIds } from "./utils/focusList";
 import { checkForUpdate, openReleasesPage } from "./services/updateCheck";
 import type { AvailableUpdate } from "./services/updateCheck";
 import {
@@ -82,7 +83,7 @@ const NAV: { key: ViewKey; label: string }[] = [
     key: (c === "next_action" ? "next" : c) as ViewKey,
     label: CATEGORY_META[c].navLabel,
   })),
-  { key: "habits", label: "习惯" },
+  { key: "habits", label: "Habits" },
 ];
 
 export default function App() {
@@ -190,7 +191,9 @@ export default function App() {
           void checkReminders();
         });
         unFocusState = await listen<boolean>("nowtree:focus-window-state", (e) => {
-          setFocusOpen(Boolean(e.payload));
+          const open = Boolean(e.payload);
+          setFocusOpen(open);
+          if (!open) saveFocusIds([]);
         });
         unFocusComplete = await listen<number>("nowtree:focus-complete", (e) => {
           void useTxStore.getState().toggleComplete(e.payload).then(() => {
@@ -354,25 +357,7 @@ export default function App() {
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <div className="brand">
-          <span>NowTree</span>
-          <button
-            type="button"
-            className={`focus-launch-btn ${focusOpen ? "active" : ""}`}
-            onClick={() => {
-              if (focusOpen) {
-                void invoke("close_focus_window").catch(() => {});
-              } else {
-                void invoke("open_focus_window").catch((e) =>
-                  showToast("最小启动窗口打开失败：" + String(e)),
-                );
-              }
-            }}
-            title="打开/关闭最小启动悬浮窗"
-          >
-            最小启动
-          </button>
-        </div>
+        <div className="brand">NowTree</div>
         <nav className="nav">
           {NAV.map((n) => (
             <a
@@ -400,16 +385,19 @@ export default function App() {
 
         {/* 左下角：版本 + 更多菜单（历史 / 主题 / 设置 / 更新） */}
         <div className="sidebar-foot">
-          <span className="num">v1.3.2</span>
+          <span className="num">v1.3.3</span>
           <div className="side-drop">
             <button
               ref={menuBtnRef}
               className="side-drop-btn"
               onClick={() => setMenuOpen((v) => !v)}
-              title="更多菜单"
-              aria-label="更多菜单"
+              title="设置与更多"
+              aria-label="设置与更多"
             >
-              ···
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
             </button>
           </div>
         </div>
@@ -424,7 +412,11 @@ export default function App() {
               setMenuOpen(false);
             }}
           >
-            🕒 历史
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 7v5l3 2" />
+            </svg>
+            <span>历史</span>
           </button>
           <button
             className="side-menu-item"
@@ -433,7 +425,11 @@ export default function App() {
               setMenuOpen(false);
             }}
           >
-            ⌨ 快捷键
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+              <rect x="2" y="5" width="20" height="14" rx="2" />
+              <path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M8 15h8" />
+            </svg>
+            <span>快捷键</span>
           </button>
           <div className="side-menu-sep" />
           <button
@@ -443,7 +439,13 @@ export default function App() {
               setMenuOpen(false);
             }}
           >
-            🎨 主题
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <circle cx="9" cy="10" r="1" />
+              <circle cx="15" cy="10" r="1" />
+              <circle cx="12" cy="15" r="1" />
+            </svg>
+            <span>主题</span>
           </button>
           <button
             className="side-menu-item"
@@ -452,7 +454,11 @@ export default function App() {
               setMenuOpen(false);
             }}
           >
-            💾 数据管理
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+              <ellipse cx="12" cy="6" rx="8" ry="3" />
+              <path d="M4 6v6c0 1.66 3.58 3 8 3s8-1.34 8-3V6M4 12v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6" />
+            </svg>
+            <span>数据管理</span>
           </button>
           <button
             className="side-menu-item"
@@ -461,7 +467,11 @@ export default function App() {
               setMenuOpen(false);
             }}
           >
-            ⚙ 设置
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+            <span>设置</span>
           </button>
           <button
             className="side-menu-item"
@@ -469,16 +479,21 @@ export default function App() {
             disabled={checkingUpdate}
             title="从 GitHub 检查是否有新版本"
           >
-            🔄 检查更新
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+              <path d="M21 12a9 9 0 0 1-15.5 6.3L3 16M3 12a9 9 0 0 1 15.5-6.3L21 8" />
+              <path d="M3 21v-5h5M21 3v5h-5" />
+            </svg>
+            <span>检查更新</span>
           </button>
           <div className="side-menu-sep" />
-          <div className="side-menu-version">v1.3.2 · 本地 SQLite</div>
+          <div className="side-menu-version">v1.3.3 · 本地 SQLite</div>
+          <div className="side-menu-motto">种一棵树最好的时间是十年前，其次是现在</div>
         </div>
       )}
       <main className="content">
         {view === "inbox" && <InboxView />}
         {view === "next" && (
-          <NextView openSlot={openSlot} setOpenSlot={setOpenSlot} />
+          <NextView openSlot={openSlot} setOpenSlot={setOpenSlot} focusOpen={focusOpen} />
         )}
         {view === "project" && <ProjectListView />}
         {view === "waiting" && <CategoryListView category="waiting" />}

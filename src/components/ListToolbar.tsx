@@ -38,6 +38,10 @@ export interface ListToolbarProps {
 
   // 视图专属区域（如 Inbox 的「批量转换」按钮）
   extra?: ReactNode;
+  // 1.3.3：极简图标模式（Next 顶栏使用 ghost 线性图标簇）
+  iconOnly?: boolean;
+  showSelectToggle?: boolean;
+  leadingExtra?: ReactNode;
 }
 
 export default function ListToolbar({
@@ -57,6 +61,9 @@ export default function ListToolbar({
   onClearSel,
   onBatchDelete,
   extra,
+  iconOnly = false,
+  showSelectToggle = true,
+  leadingExtra,
 }: ListToolbarProps) {
   const sortRef = useRef<HTMLDivElement>(null);
   const moveRef = useRef<HTMLDivElement>(null);
@@ -89,6 +96,7 @@ export default function ListToolbar({
 
   return (
     <div className="list-toolbar">
+      {leadingExtra}
       {showClean && (
         <button
           className="btn-ghost tb-btn tb-btn-archive"
@@ -103,10 +111,22 @@ export default function ListToolbar({
       {showSort && (
         <div className="dropdown" ref={sortRef}>
           <button
-            className="btn-ghost tb-btn dropdown-toggle"
+            className={
+              iconOnly
+                ? `icon-btn dropdown-toggle ${sortOpen ? "active" : ""}`
+                : "btn-ghost tb-btn dropdown-toggle"
+            }
             onClick={() => setSortOpen((v) => !v)}
+            title="排序"
+            aria-label="排序"
           >
-            排序
+            {iconOnly ? (
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                <path d="M3 6h18M7 12h10M11 18h2" />
+              </svg>
+            ) : (
+              "排序"
+            )}
           </button>
           {sortOpen && (
             <div className="dropdown-menu">
@@ -124,12 +144,32 @@ export default function ListToolbar({
         </div>
       )}
 
-      <button className="btn-ghost tb-btn" onClick={onToggleSelMode}>
-        {selMode ? "退出多选" : "多选"}
-      </button>
+      {showSelectToggle && (
+        <button
+          className={iconOnly ? `icon-btn ${selMode ? "active" : ""}` : "btn-ghost tb-btn"}
+          onClick={onToggleSelMode}
+          title={selMode ? "退出多选" : "多选"}
+          aria-label={selMode ? "退出多选" : "多选"}
+        >
+          {iconOnly ? (
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+              <rect x="4" y="5" width="6" height="6" rx="1.5" />
+              <path d="M14 8h6M4 17l2 2 4-4M14 17h6" />
+            </svg>
+          ) : (
+            selMode ? "退出多选" : "多选"
+          )}
+        </button>
+      )}
 
       {selMode && (
-        <div className="batch-bar">
+        <div className={iconOnly ? "batch-bar batch-bar-floating" : "batch-bar"}>
+          {iconOnly && (
+            <>
+              <span className="batch-count">已选 {selectedCount} 项</span>
+              <span className="batch-sep" aria-hidden="true" />
+            </>
+          )}
           <button className="btn-ghost" onClick={onSelectAll} title={selectAllTitle}>
             全选
           </button>
@@ -140,11 +180,12 @@ export default function ListToolbar({
             <div className="dropdown" ref={moveRef}>
               <button
                 className="btn-ghost dropdown-toggle"
+                disabled={selectedCount === 0}
                 onClick={() => setMoveOpen((v) => !v)}
               >
                 移动到…
               </button>
-              {moveOpen && (
+              {moveOpen && selectedCount > 0 && (
                 <div className="dropdown-menu">
                   {CATEGORIES.map((c) => (
                     <button
@@ -152,7 +193,7 @@ export default function ListToolbar({
                       className="dropdown-item"
                       onClick={() => { setMoveOpen(false); onMove?.(c); }}
                     >
-                      → {CATEGORY_LABELS[c]}
+                      {CATEGORY_LABELS[c]}
                     </button>
                   ))}
                 </div>

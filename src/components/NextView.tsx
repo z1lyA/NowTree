@@ -4,6 +4,7 @@
 //   拖回左栏则取消分配。分配的时段持久化到本地库，影响「启动弹窗」的今日任务。
 // 工具栏（一键清理 / 排序 / 多选）复用 CategoryListView 的同款逻辑，作用于全部 Next 事务。
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { useTxStore } from "../store/useTxStore";
 import type { Transaction, TimeSlot } from "../types/transaction";
 import {
@@ -66,9 +67,11 @@ const SLOT_ICONS: Record<Exclude<TimeSlot, "none">, JSX.Element> = {
 export default function NextView({
   openSlot,
   setOpenSlot,
+  focusOpen = false,
 }: {
   openSlot: TimeSlot | null;
   setOpenSlot: (s: TimeSlot | null) => void;
+  focusOpen?: boolean;
 }) {
   const { active, loadActive, updateTx, toggleComplete, skipHabit, deleteTx, reorderNext, restoreSnapshots } = useTxStore();
   const [editing, setEditing] = useState<Transaction | null>(null);
@@ -103,7 +106,6 @@ export default function NextView({
     return () => window.removeEventListener("nowtree:quick-add", h);
   }, []);
 
-
   // 全部 Next 事务（含 project 子事务 show_in_next=1），过滤隐身期习惯
   const items = useMemo(
     () =>
@@ -128,6 +130,19 @@ export default function NextView({
     selectAllFiltered,
     clearSel,
   } = useSelection({ items: ordered });
+
+  // 1.3.3：按 Esc 退出按需多选态
+  useEffect(() => {
+    if (!selMode) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !document.querySelector(".modal-overlay")) {
+        clearSel();
+        setSelMode(false);
+      }
+    };
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
+  }, [selMode, clearSel, setSelMode]);
 
   // 左栏：未分配时段的 Next 事务
   const left = useMemo(
@@ -683,11 +698,17 @@ export default function NextView({
       }
       rowProps={{
         "data-drag-idx": t.id,
-        title: selMode ? "点击整行选中/取消" : "长按拖动：同栏排序，或拖入其它时段",
+        title: selMode ? "点击整行选中/取消" : "长按拖动排序，Ctrl+点击进入多选",
         onPointerDown: (e) => startSlotDrag(e, t.id),
-        onClick: () => {
+        onClick: (e) => {
           if (justDraggedRef.current) {
             justDraggedRef.current = false;
+            return;
+          }
+          if ((e.ctrlKey || e.metaKey) && !selMode) {
+            e.preventDefault();
+            setSelMode(true);
+            setSelected(new Set([t.id]));
             return;
           }
           if (selMode) toggleSel(t.id);
@@ -715,6 +736,29 @@ export default function NextView({
         </div>
         <div className="next-header-actions">
           <ListToolbar
+            iconOnly
+            showSelectToggle={false}
+            leadingExtra={
+              <button
+                type="button"
+                className={`icon-btn ${focusOpen ? "active" : ""}`}
+                onClick={() => {
+                  if (focusOpen) {
+                    void invoke("close_focus_window").catch(() => {});
+                  } else {
+                    void invoke("open_focus_window").catch((e) =>
+                      showToast("最小启动窗口打开失败：" + String(e)),
+                    );
+                  }
+                }}
+                title="最小启动"
+                aria-label="最小启动"
+              >
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                  <path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+                </svg>
+              </button>
+            }
             selMode={selMode}
             selectedCount={selected.size}
             onToggleSelMode={toggleSelModeLocal}
@@ -725,7 +769,10 @@ export default function NextView({
             onMove={moveTo}
             selectAllTitle="仅选中未分配时段的事务"
             onSelectAll={selectAll}
-            onClearSel={clearSel}
+            onClearSel={() => {
+              clearSel();
+              setSelMode(false);
+            }}
             onBatchDelete={batchDelete}
           />
           <button

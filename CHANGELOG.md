@@ -4,6 +4,25 @@
 
 ---
 
+## 1.3.3（2026-12-15）
+
+本次为 **1.2 设计语言延伸与 UI 精修版本**：收口 Next 顶栏为极简 ghost 图标簇并改为 `Ctrl+点击` 按需多选，统一左下角菜单为单色线性 SVG（恢复座右铭），放大最小启动窗字号并调整为关闭即清空。
+
+### 优化
+- **Next 顶栏极简图标簇 & 按需多选**：
+  - 将「最小启动」按钮从侧栏顶部移入 Next 顶栏，与「排序」统一为 `30×30` 无边框 ghost 线性图标簇，仅保留 `＋ 新建` 为实心主按钮。
+  - 移除 Next 顶栏「多选」按钮，改为 **`Ctrl + 点击`** 按需进入多选，底部浮出毛玻璃圆角操作胶囊（无勾选时禁用「移动到…」与「删除」，按 `Esc` 或点「取消」退出）。
+- **左下角菜单去 Emoji & 齿轮触发器 & 座右铭回归**：将 `···` 触发器替换为 16×16 线性齿轮图标，菜单 6 项全部改用统一单色线性 SVG，并在底部恢复 `12px` 座右铭「种一棵树最好的时间是十年前，其次是现在」。
+- **最小启动窗口字号与会话生命周期**：窗口标题放大至 `13px`、任务行与新增输入框放大至 `14px`；关闭最小启动窗口时自动清空本次临时清单。
+- **侧栏「Habits」统一英文**：侧栏导航、视图标题与快捷键说明中「习惯」统一为 `Habits`，与其它五个视图命名对齐。
+
+### 工程
+- 调整：`src/App.tsx`、`src/components/{NextView,ListToolbar,HabitsView,ShortcutsModal}.tsx`、`src/focus/FocusApp.tsx`、`src/styles/index.css`。
+- 版本号同步更新至 `1.3.3`（`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src/App.tsx`、`src-tauri/Cargo.lock`）。
+- 测试：前端 `vitest` 13 个文件 150 项全绿；`tsc --noEmit`、`npm run build`、`cargo build --manifest-path src-tauri/Cargo.toml` 全部通过。
+
+---
+
 ## 1.3.2（2026-12-15）
 
 本次为 **最小启动窗口增强版**：支持在最小启动悬浮窗内一键快速新增最高优先级今日任务，并支持窗口内长按拖拽排序。
