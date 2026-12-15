@@ -1,18 +1,23 @@
-// 1.3.0：最小启动悬浮窗（独立置顶窗口）。
-// 只显示勾选框 + 缩略标题 + 悬停移出，脱离 Next 三时段束缚，专注当下立刻要做的事。
+// 1.3.2：最小启动悬浮窗（独立窗口：快速新增最高优先级今日任务 + 内部拖拽排序）。
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { transactionRepo } from "../data";
-import type { Transaction } from "../types/transaction";
+import { resolveDeadline, type Transaction } from "../types/transaction";
 import { isHabitDueToday } from "../services/habitService";
-import { loadFocusIds, removeFromFocusList } from "../utils/focusList";
+import { addToFocusList, loadFocusIds, removeFromFocusList, saveFocusIds } from "../utils/focusList";
 import { playCheckSound } from "../utils/checkSound";
+import { useListDrag } from "../hooks/useListDrag";
+import DragGhost from "../components/DragGhost";
 
 export default function FocusApp() {
   const [items, setItems] = useState<Transaction[]>([]);
   const [alwaysOnTop, setAlwaysOnTop] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+  const { dragId, overIdx, overHalf, dragPos, startDrag } = useListDrag();
 
   const refresh = useCallback(async () => {
     const ids = loadFocusIds();
@@ -73,6 +78,40 @@ export default function FocusApp() {
     setItems((prev) => prev.filter((x) => x.id !== id));
   }
 
+  function handleReorder(nextIds: number[]) {
+    const map = new Map(items.map((t) => [t.id, t]));
+    const reordered = nextIds.map((id) => map.get(id)).filter((t): t is Transaction => !!t);
+    setItems(reordered);
+    const hiddenIds = loadFocusIds().filter((id) => !nextIds.includes(id));
+    saveFocusIds([...nextIds, ...hiddenIds]);
+  }
+
+  async function handleAdd(e: React.FormEvent) {
+    e.preventDefault();
+    const title = draft.trim();
+    if (!title || saving) return;
+    setSaving(true);
+    try {
+      const dl = resolveDeadline("today", null);
+      const created = await transactionRepo.create({
+        title,
+        category: "next_action",
+        status: "active",
+        priority: 5,
+        deadline_type: dl.type,
+        deadline_date: dl.date,
+        time_slot: "none",
+      });
+      addToFocusList(created.id);
+      setItems((prev) => [...prev, created]);
+      setDraft("");
+      setAdding(false);
+      await emit("nowtree:data-changed").catch(() => {});
+    } finally {
+      setSaving(false);
+    }
+  }
+
   function handleClose() {
     void invoke("close_focus_window").catch(() => {
       try {
@@ -101,6 +140,15 @@ export default function FocusApp() {
         <div className="focus-titlebar-actions">
           <button
             type="button"
+            className={`focus-pin-btn ${adding ? "active" : ""}`}
+            onClick={() => setAdding((v) => !v)}
+            title="新增事务（最高优先级 · 今日）"
+            aria-label="新增事务"
+          >
+            ＋
+          </button>
+          <button
+            type="button"
             className={`focus-pin-btn ${alwaysOnTop ? "active" : ""}`}
             onClick={toggleAlwaysOnTop}
             title={alwaysOnTop ? "取消置顶" : "置顶窗口"}
@@ -121,12 +169,49 @@ export default function FocusApp() {
           </button>
         </div>
       </header>
+      {adding && (
+        <form className="focus-add-bar" onSubmit={(e) => void handleAdd(e)}>
+          <input
+            type="text"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setAdding(false);
+                setDraft("");
+              }
+            }}
+            placeholder="输入标题，回车添加…"
+            autoFocus
+            maxLength={200}
+          />
+        </form>
+      )}
       <div className="focus-list">
         {items.length === 0 ? (
           <div className="focus-empty">暂无任务</div>
         ) : (
           items.map((t) => (
-            <div key={t.id} className="focus-row">
+            <div
+              key={t.id}
+              data-drag-idx={t.id}
+              className={
+                "focus-row draggable-row" +
+                (dragId === t.id ? " dragging" : "") +
+                (overIdx === t.id && dragId !== t.id
+                  ? ` drag-over ${overHalf === "bottom" ? "drag-over-bottom" : "drag-over-top"}`
+                  : "")
+              }
+              onPointerDown={(e) =>
+                startDrag(
+                  e,
+                  t.id,
+                  items.map((x) => x.id),
+                  handleReorder,
+                  { allowCrossCat: false },
+                )
+              }
+            >
               <label className="done-box" title="标记完成">
                 <input
                   type="checkbox"
@@ -150,6 +235,7 @@ export default function FocusApp() {
           ))
         )}
       </div>
+      <DragGhost tx={dragId != null ? items.find((x) => x.id === dragId) ?? null : null} pos={dragPos} />
     </div>
   );
 }

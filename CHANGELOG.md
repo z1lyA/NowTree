@@ -4,6 +4,21 @@
 
 ---
 
+## 1.3.2（2026-12-15）
+
+本次为 **最小启动窗口增强版**：支持在最小启动悬浮窗内一键快速新增最高优先级今日任务，并支持窗口内长按拖拽排序。
+
+### 新功能
+- **最小启动窗口内快速新增**：标题栏右侧新增 `＋` 按钮，点击展开单行标题输入框，输入后按 `Enter` 直接创建最高优先级（`priority = 5`）、今日到期（`deadline_type = "today"`）的 `next_action` 任务并加入最小启动清单，同时广播通知主窗口同步刷新；按 `Esc` 收起。
+- **最小启动窗口内部拖拽排序**：接入 `useListDrag` 与 `DragGhost`，长按任意行可拖动调整顺序（顺序持久化于 `localStorage` 的 `nowtree_focus_ids` 数组，无条数限制，不反向改写主库 `order_index` / `next_order_index`）。
+
+### 工程
+- 调整：`src/focus/FocusApp.tsx`、`src/styles/index.css`、`src/App.tsx`。
+- 版本号同步更新至 `1.3.2`（`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src/App.tsx`、`src-tauri/Cargo.lock`）。
+- 测试：前端 `vitest` 13 个文件 150 项全绿；`tsc --noEmit`、`npm run build`、`cargo build --manifest-path src-tauri/Cargo.toml` 全部通过。
+
+---
+
 ## 1.3.1（2026-12-14）
 
 本次为 **1.3.0 体验收口与补丁版本**：增强 Next 三时段视觉区分度，修复习惯跨天自动隐身、详情重复跳过与删除习惯误删历史打卡的问题，并抬高底部 Toast 位置。

@@ -1560,3 +1560,24 @@ body.dragging-active .dropdown-menu {
   opacity: 0.45;
   cursor: not-allowed;
 }
+
+/* ===== 1.3.2：最小启动窗快速新增与内部拖拽排序 ===== */
+.focus-add-bar {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+.focus-add-bar input {
+  width: 100%;
+  padding: 5px 8px;
+  font-size: var(--text-sm);
+}
+.focus-row.dragging {
+  opacity: 0.4;
+}
+.focus-row.drag-over-top {
+  box-shadow: inset 0 2px 0 0 var(--accent);
+}
+.focus-row.drag-over-bottom {
+  box-shadow: inset 0 -2px 0 0 var(--accent);
+}

@@ -400,7 +400,7 @@ export default function App() {
 
         {/* 左下角：版本 + 更多菜单（历史 / 主题 / 设置 / 更新） */}
         <div className="sidebar-foot">
-          <span className="num">v1.3.1</span>
+          <span className="num">v1.3.2</span>
           <div className="side-drop">
             <button
               ref={menuBtnRef}
@@ -472,7 +472,7 @@ export default function App() {
             🔄 检查更新
           </button>
           <div className="side-menu-sep" />
-          <div className="side-menu-version">v1.3.1 · 本地 SQLite</div>
+          <div className="side-menu-version">v1.3.2 · 本地 SQLite</div>
         </div>
       )}
       <main className="content">
