@@ -4,6 +4,20 @@
 
 ---
 
+## 1.3.4（2026-12-16）
+
+本次为 **Project 子任务联动补丁**：修复将 Project 最后一个未完成子任务拖到另一 Project 或删除后，原 Project 仅剩已完成子任务却冻结不自动归档的问题。
+
+### 修复
+- **跨父移动 / 删除子任务后自动结算原 Project**：[useTxStore.ts](file:///h:/CodeProject/NowTree/src/store/useTxStore.ts) 在 `updateTx`（`parent_id` 变更或 `clear_parent`）与 `deleteTx` 完成后，检查原父 Project 剩余子任务；若数量 > 0 且全部为 `completed`，自动将原父与剩余已完成子任务整组标为完成并归档进历史（附「原项目已完成 · 撤销」5 秒条）。
+
+### 工程
+- 调整：`src/store/useTxStore.ts`、`src/store/useTxStore.test.ts`、`src/App.tsx`。
+- 版本号同步更新至 `1.3.4`（`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src/App.tsx`、`src-tauri/Cargo.lock`）。
+- 测试：前端 `vitest` 13 个文件 151 项全绿；`tsc --noEmit`、`npm run build`、`cargo build --manifest-path src-tauri/Cargo.toml` 全部通过。
+
+---
+
 ## 1.3.3（2026-12-15）
 
 本次为 **1.2 设计语言延伸与 UI 精修版本**：收口 Next 顶栏为极简 ghost 图标簇并改为 `Ctrl+点击` 按需多选，统一左下角菜单为单色线性 SVG（恢复座右铭），放大最小启动窗字号并调整为关闭即清空。

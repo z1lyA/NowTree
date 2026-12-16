@@ -185,4 +185,23 @@ describe("useTxStore 物理删除、快照撤销、归档与 Project 联动（1.
     await useTxStore.getState().loadHistory();
     expect(useTxStore.getState().history.some((t) => t.title === "保留历史习惯")).toBe(true);
   });
+
+  it("把 Project 最后一个未完成子任务拖到另一 Project 后，原父只剩已完成子任务时自动归档", async () => {
+    await useTxStore.getState().createTx({ title: "项目A", category: "project", status: "active" });
+    await useTxStore.getState().createTx({ title: "项目B", category: "project", status: "active" });
+    const projA = useTxStore.getState().active.find((t) => t.title === "项目A")!;
+    const projB = useTxStore.getState().active.find((t) => t.title === "项目B")!;
+    await useTxStore.getState().addChild(projA.id, { title: "A1" });
+    await useTxStore.getState().addChild(projA.id, { title: "A2" });
+    await useTxStore.getState().addChild(projA.id, { title: "A3" });
+    const kidsA = useTxStore.getState().active.filter((t) => t.parent_id === projA.id);
+    await useTxStore.getState().toggleComplete(kidsA[0].id);
+    await useTxStore.getState().toggleComplete(kidsA[1].id);
+
+    // 把唯一未完成的 A3 拖去项目B
+    await useTxStore.getState().updateTx(kidsA[2].id, { parent_id: projB.id });
+
+    expect(useTxStore.getState().active.some((t) => t.id === projA.id)).toBe(false);
+    expect(useTxStore.getState().active.some((t) => t.id === kidsA[2].id && t.parent_id === projB.id)).toBe(true);
+  });
 });

@@ -201,11 +201,36 @@ export const useTxStore = create<TxStore>((set, get) => ({
   },
 
   updateTx: async (id, patch) => {
+    const prevParentId = get().active.find((t) => t.id === id)?.parent_id ?? null;
     const updated = await transactionRepo.update(id, patch);
     set((s) => ({
       active: s.active.map((t) => (t.id === id ? updated : t)),
       inbox: s.inbox.map((t) => (t.id === id ? updated : t)),
     }));
+    // 1.3.4：若子事务离开原父 Project（改父或脱离），原父若只剩已完成子任务则自动整组完成并归档
+    const parentChanged =
+      prevParentId != null &&
+      (patch.clear_parent || (patch.parent_id !== undefined && patch.parent_id !== prevParentId));
+    if (parentChanged && prevParentId != null) {
+      const parent = get().active.find((x) => x.id === prevParentId && x.category === "project");
+      if (parent) {
+        const siblings = get().active.filter((x) => x.parent_id === parent.id);
+        if (siblings.length > 0 && siblings.every((c) => c.status === "completed")) {
+          const now = nowISO();
+          await transactionRepo.update(parent.id, { status: "completed", completed_time: now });
+          const groupIds = [parent.id, ...siblings.map((c) => c.id)];
+          await get().archiveIds(groupIds);
+          showToast("原项目已完成", {
+            label: "撤销",
+            onClick: async () => {
+              await get().unarchiveIds(groupIds);
+              await get().updateTx(parent.id, { status: "active", clear_completed: true });
+              await get().updateTx(id, { parent_id: prevParentId });
+            },
+          });
+        }
+      }
+    }
   },
 
   // 1.3.0：一刀切完成（带 5 秒撤销 toast）。
@@ -369,6 +394,7 @@ export const useTxStore = create<TxStore>((set, get) => ({
   // 1.1.11：物理删除（连带整棵子树），返回删除前的快照列表供 5 秒撤销条重插。
   deleteTx: async (id) => {
     try {
+      const prevParentId = get().active.find((t) => t.id === id)?.parent_id ?? null;
       const removed = await transactionRepo.hardDelete(id);
       const active = get().active;
       const remove = new Set<number>([
@@ -376,7 +402,20 @@ export const useTxStore = create<TxStore>((set, get) => ({
         ...collectSubtreeIds(active, id),
         ...removed.map((t) => t.id),
       ]);
-      set({ active: active.filter((t) => !remove.has(t.id)) });
+      const nextActive = active.filter((t) => !remove.has(t.id));
+      set({ active: nextActive });
+      // 1.3.4：若删除最后一个未完成子任务后，原父只剩已完成子任务，自动完成并归档原父项目
+      if (prevParentId != null) {
+        const parent = nextActive.find((x) => x.id === prevParentId && x.category === "project");
+        if (parent) {
+          const siblings = nextActive.filter((x) => x.parent_id === parent.id);
+          if (siblings.length > 0 && siblings.every((c) => c.status === "completed")) {
+            const now = nowISO();
+            await transactionRepo.update(parent.id, { status: "completed", completed_time: now });
+            await get().archiveIds([parent.id, ...siblings.map((c) => c.id)]);
+          }
+        }
+      }
       return removed;
     } catch (e) {
       set({ error: (e as Error).message });
