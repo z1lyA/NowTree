@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS transactions (
   next_due_date    TEXT,                        -- 1.3.0：习惯下次应在 Next 出现的本地日期 YYYY-MM-DD
   repeat_skips     TEXT,                        -- 1.3.0：日历型习惯跳过记录（JSON 数组 YYYY-MM-DD）
   next_order_index INTEGER,                     -- 1.3.0：Next 视图独立排序序号（与 Project 子任务 order_index 隔离）
+  converted_at     TEXT,                        -- 1.4.0：Inbox 转成正式事务的时间（ISO8601）；老数据与直接新建的为 NULL，不回填
   FOREIGN KEY (parent_id) REFERENCES transactions(id)
 );
 

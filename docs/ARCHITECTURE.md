@@ -65,6 +65,7 @@ NowTree 是一个 **Tauri v2 桌面应用**：Rust 负责系统能力与本地�
 | `show_in_next` | 0/1：是否透出到全局 Next 列表（默认 0） |
 | `deleted` / `deleted_at` | 历史软删除字段（1.1.11 起取消界面回收站，保留列以兼容旧备份） |
 | `archived_at` | 1.1.11：归档时间戳；非空表示已移出工作视图，但仍作为 `status='completed'` 留存于历史 |
+| `converted_at` | 1.4.0：从 Inbox 转成正式事务的时间戳；老数据与直接新建的保持 `NULL`（不回填） |
 | `order_index` | 同层排序序号（拖拽持久化） |
 | `reminder_time` / `reminder_done` | 提醒时间 / 是否已提醒 |
 | `created_time` / `completed_time` / `updated_time` | 时间戳 |

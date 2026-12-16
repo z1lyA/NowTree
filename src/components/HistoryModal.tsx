@@ -12,7 +12,7 @@ import {
   groupHistoryByDay,
   type HistoryRange,
 } from "../services/historyService";
-import { loadIncludeHabits, saveIncludeHabits } from "../utils/historyPrefs";
+import { useIncludeHabits } from "../utils/historyPrefs";
 import { showToast } from "../toast";
 
 interface HistoryModalProps {
@@ -24,7 +24,7 @@ export default function HistoryModal({ onClose }: HistoryModalProps) {
   const loadHistory = useTxStore((s) => s.loadHistory);
   const [range, setRange] = useState<HistoryRange>("30d");
   const [query, setQuery] = useState("");
-  const [includeHabits, setIncludeHabits] = useState<boolean>(() => loadIncludeHabits());
+  const [includeHabits, setIncludeHabits] = useIncludeHabits();
   const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
@@ -44,11 +44,6 @@ export default function HistoryModal({ onClose }: HistoryModalProps) {
   );
 
   const dayGroups = useMemo(() => groupHistoryByDay(filtered), [filtered]);
-
-  function toggleHabits(checked: boolean) {
-    setIncludeHabits(checked);
-    saveIncludeHabits(checked);
-  }
 
   async function handleExport() {
     if (exporting) return;
@@ -113,7 +108,7 @@ export default function HistoryModal({ onClose }: HistoryModalProps) {
           <input
             type="checkbox"
             checked={includeHabits}
-            onChange={(e) => toggleHabits(e.target.checked)}
+            onChange={(e) => setIncludeHabits(e.target.checked)}
           />
           <span>包含习惯</span>
         </label>

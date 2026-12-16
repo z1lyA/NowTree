@@ -6,7 +6,7 @@ use tauri::Manager;
 pub struct Db(pub Mutex<Connection>);
 
 /// 当前结构版本。加列 / 建索引 / 数据清洗都必须 +1，并在 migrate 里加一个 if 块。
-const SCHEMA_VERSION: i32 = 4;
+const SCHEMA_VERSION: i32 = 5;
 
 /// 幂等补列：先查 PRAGMA table_info，缺了才 ALTER。
 /// 不用 `let _ = ALTER` —— 那会把"磁盘坏了"和"列已存在"混为一谈。
@@ -146,6 +146,17 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
             [],
         )
         .map_err(|e| e.to_string())?;
+    }
+
+    if v < 5 {
+        // 1.4.0（统计）：新增 converted_at，记录 Inbox → 正式事务的转换时间，供「灵感转化」统计。
+        // 刻意不回填：旧行用 updated_time 推算会随任何编辑漂移，宁可缺省为 NULL。
+        ensure_column(
+            conn,
+            "transactions",
+            "converted_at",
+            "ALTER TABLE transactions ADD COLUMN converted_at TEXT",
+        )?;
     }
 
     if v < SCHEMA_VERSION {
@@ -322,5 +333,29 @@ mod tests {
         assert_eq!(pid, None);
         assert_eq!(cat.as_deref(), Some("project"));
         assert!(arch.is_some());
+    }
+
+    #[test]
+    fn migrate_v5_adds_converted_at_without_backfill() {
+        // 模拟 1.3.x 的老库：user_version = 4，表里没有 converted_at
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE transactions (id INTEGER PRIMARY KEY, title TEXT NOT NULL, status TEXT NOT NULL, created_time TEXT NOT NULL, updated_time TEXT);
+             INSERT INTO transactions (title, status, created_time, updated_time) VALUES ('老数据', 'active', '2026-11-01T08:00:00Z', '2026-11-05T08:00:00Z');",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", &4).unwrap();
+
+        migrate(&conn).unwrap();
+
+        // 列已补上，老行刻意保持 NULL（不拿 updated_time 回填）
+        let v: Option<String> = conn
+            .query_row("SELECT converted_at FROM transactions WHERE title = '老数据'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(v, None);
+        let ver: i32 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+        assert_eq!(ver, SCHEMA_VERSION);
+        // 幂等
+        migrate(&conn).unwrap();
     }
 }

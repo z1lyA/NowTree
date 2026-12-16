@@ -30,4 +30,5 @@ pub struct Transaction {
     pub next_due_date: Option<String>, // 1.3.0：习惯下次到期本地日期 YYYY-MM-DD
     pub repeat_skips: Option<String>, // 1.3.0：习惯跳过日期列表（JSON 数组）
     pub next_order_index: Option<i64>, // 1.3.0：Next 视图独立排序序号
+    pub converted_at: Option<String>, // 1.4.0：从 Inbox 转成正式事务的时间（ISO8601）；老数据与直接新建的为 None
 }

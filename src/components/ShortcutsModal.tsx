@@ -13,6 +13,7 @@ const SHORTCUTS: { key: string; desc: string }[] = [
   { key: "4", desc: "切换到 Waiting for 视图" },
   { key: "5", desc: "切换到 Someday 视图" },
   { key: "6", desc: "切换到 Habits 视图" },
+  { key: "7", desc: "切换到 Stats 视图" },
   { key: "Enter", desc: "快速新增 / 快速保存" },
   { key: "Ctrl + 点击", desc: "Next 视图按需进入多选" },
   { key: "Esc", desc: "关闭窗口 / 退出多选" },

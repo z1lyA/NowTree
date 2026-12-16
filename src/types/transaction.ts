@@ -39,6 +39,8 @@ export interface Transaction {
   next_due_date: string | null;
   repeat_skips: string | null;
   next_order_index: number | null;
+  // 1.4.0：从 Inbox 转成正式事务的时间（ISO8601）。老数据与直接新建的为 null——不回填，统计里只算非空。
+  converted_at: string | null;
 }
 
 // 新建/编辑事务时反复搬运的「可变业务字段」集合（C3：统一类型，避免 Data Clumps）。

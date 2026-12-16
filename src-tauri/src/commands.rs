@@ -94,7 +94,7 @@ pub struct ConvertInput {
 const SELECT_COLS: &str = "id, title, note, category, status, deadline_type, \
 deadline_date, priority, created_time, completed_time, updated_time, \
 parent_id, show_in_next, deleted, order_index, reminder_time, reminder_done, time_slot, \
-sync_id, deleted_at, wait_auto_next, archived_at, repeat_rule, next_due_date, repeat_skips, next_order_index";
+sync_id, deleted_at, wait_auto_next, archived_at, repeat_rule, next_due_date, repeat_skips, next_order_index, converted_at";
 
 fn row_to_tx(row: &rusqlite::Row) -> Transaction {
     Transaction {
@@ -124,6 +124,7 @@ fn row_to_tx(row: &rusqlite::Row) -> Transaction {
         next_due_date: row.get(23).unwrap(),
         repeat_skips: row.get(24).unwrap(),
         next_order_index: row.get(25).unwrap(),
+        converted_at: row.get(26).unwrap(),
     }
 }
 
@@ -369,7 +370,8 @@ pub fn update_transaction(
 
 // 内部可测试实现：在给定 SQLite 连接上物理删除整棵子树并返回删除前快照（父在前子在后）。
 fn delete_subtree_in_conn(conn: &Connection, id: i64) -> Result<Vec<Transaction>, String> {
-    conn.execute_batch("BEGIN IMMEDIATE").map_err(|e| e.to_string())?;
+    conn.execute_batch("BEGIN IMMEDIATE; PRAGMA defer_foreign_keys = ON;")
+        .map_err(|e| e.to_string())?;
 
     let snapshots: Result<Vec<Transaction>, String> = (|| {
         // 1.3.1：删除习惯本体时保留其历史打卡记录（解除 completed 子记录的 parent_id 关联）
@@ -462,15 +464,16 @@ pub fn restore_snapshots(state: State<Db>, rows: Vec<ImportRow>) -> Result<(), S
         return Ok(());
     }
     let conn = state.0.lock().unwrap_or_else(|e| e.into_inner());
-    conn.execute_batch("BEGIN IMMEDIATE").map_err(|e| e.to_string())?;
+    conn.execute_batch("BEGIN IMMEDIATE; PRAGMA defer_foreign_keys = ON;")
+        .map_err(|e| e.to_string())?;
     for r in &rows {
         if let Err(e) = conn.execute(
             "INSERT OR REPLACE INTO transactions \
              (id, title, note, category, status, deadline_type, deadline_date, priority, \
               created_time, completed_time, updated_time, parent_id, show_in_next, deleted, \
               order_index, reminder_time, reminder_done, time_slot, sync_id, deleted_at, \
-              wait_auto_next, archived_at, repeat_rule, next_due_date, repeat_skips, next_order_index) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
+              wait_auto_next, archived_at, repeat_rule, next_due_date, repeat_skips, next_order_index, converted_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
             params![
                 r.id,
                 r.title,
@@ -498,6 +501,7 @@ pub fn restore_snapshots(state: State<Db>, rows: Vec<ImportRow>) -> Result<(), S
                 r.next_due_date,
                 r.repeat_skips,
                 r.next_order_index,
+                r.converted_at,
             ],
         ) {
             let _ = conn.execute_batch("ROLLBACK");
@@ -523,7 +527,8 @@ pub fn archive_transactions(
     }
     let conn = state.0.lock().unwrap_or_else(|e| e.into_inner());
     let now = chrono::Utc::now().to_rfc3339();
-    conn.execute_batch("BEGIN IMMEDIATE").map_err(|e| e.to_string())?;
+    conn.execute_batch("BEGIN IMMEDIATE; PRAGMA defer_foreign_keys = ON;")
+        .map_err(|e| e.to_string())?;
     for id in ids {
         if let Err(e) = conn.execute(
             "UPDATE transactions SET archived_at = ?1, updated_time = ?2 WHERE id = ?3",
@@ -548,7 +553,8 @@ pub fn unarchive_transactions(state: State<Db>, ids: Vec<i64>) -> Result<(), Str
     }
     let conn = state.0.lock().unwrap_or_else(|e| e.into_inner());
     let now = chrono::Utc::now().to_rfc3339();
-    conn.execute_batch("BEGIN IMMEDIATE").map_err(|e| e.to_string())?;
+    conn.execute_batch("BEGIN IMMEDIATE; PRAGMA defer_foreign_keys = ON;")
+        .map_err(|e| e.to_string())?;
     for id in ids {
         if let Err(e) = conn.execute(
             "UPDATE transactions SET archived_at = NULL, updated_time = ?1 WHERE id = ?2",
@@ -623,7 +629,7 @@ pub fn convert_inbox(
     conn.execute(
         "UPDATE transactions SET title = ?1, note = ?2, category = ?3, status = 'active', \
          deadline_type = ?4, deadline_date = ?5, priority = ?6, reminder_time = ?7, \
-         reminder_done = 0, updated_time = ?8 WHERE id = ?9",
+         reminder_done = 0, updated_time = ?8, converted_at = ?8 WHERE id = ?9",
         params![
             input.title,
             input.note,
@@ -682,6 +688,7 @@ pub struct ImportRow {
     pub next_due_date: Option<String>, // 1.3.0
     pub repeat_skips: Option<String>, // 1.3.0
     pub next_order_index: Option<i64>, // 1.3.0
+    pub converted_at: Option<String>, // 1.4.0（旧备份缺省为 None）
 }
 
 // 导入文件信封：0.2.0 起导出为 { exported_at, transactions }，便于导入时显示真实备份日期。
@@ -874,22 +881,17 @@ fn validate_import_rows(conn: &Connection, rows: &mut [ImportRow]) -> Result<(),
 pub struct ImportResult {
     pub count: usize,
 }
-#[tauri::command]
-pub fn import_data(state: State<Db>, path: String) -> Result<ImportResult, String> {
-    let content = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    let mut rows = parse_import_rows(&content)?;
-    let conn = state.0.lock().unwrap_or_else(|e| e.into_inner());
-    validate_import_rows(&conn, &mut rows)?;
-
-    conn.execute_batch("BEGIN IMMEDIATE").map_err(|e| e.to_string())?;
-    for r in &rows {
+fn upsert_import_rows_in_conn(conn: &Connection, rows: &[ImportRow]) -> Result<(), String> {
+    conn.execute_batch("BEGIN IMMEDIATE; PRAGMA defer_foreign_keys = ON;")
+        .map_err(|e| e.to_string())?;
+    for r in rows {
         if let Err(e) = conn.execute(
             "INSERT OR REPLACE INTO transactions \
              (id, title, note, category, status, deadline_type, deadline_date, priority, \
               created_time, completed_time, updated_time, parent_id, show_in_next, deleted, \
               order_index, reminder_time, reminder_done, time_slot, sync_id, deleted_at, \
-              wait_auto_next, archived_at, repeat_rule, next_due_date, repeat_skips, next_order_index) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
+              wait_auto_next, archived_at, repeat_rule, next_due_date, repeat_skips, next_order_index, converted_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
             params![
                 r.id,
                 r.title,
@@ -917,6 +919,7 @@ pub fn import_data(state: State<Db>, path: String) -> Result<ImportResult, Strin
                 r.next_due_date,
                 r.repeat_skips,
                 r.next_order_index,
+                r.converted_at,
             ],
         ) {
             let _ = conn.execute_batch("ROLLBACK");
@@ -927,6 +930,16 @@ pub fn import_data(state: State<Db>, path: String) -> Result<ImportResult, Strin
         let _ = conn.execute_batch("ROLLBACK");
         return Err(e.to_string());
     }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn import_data(state: State<Db>, path: String) -> Result<ImportResult, String> {
+    let content = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let mut rows = parse_import_rows(&content)?;
+    let conn = state.0.lock().unwrap_or_else(|e| e.into_inner());
+    validate_import_rows(&conn, &mut rows)?;
+    upsert_import_rows_in_conn(&conn, &rows)?;
     drop(conn);
     Ok(ImportResult { count: rows.len() })
 }
@@ -1074,6 +1087,53 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM transactions", [], |r| r.get(0))
             .unwrap();
         assert_eq!(remaining, 0);
+    }
+
+    #[test]
+    fn import_allows_child_id_before_parent_id_under_foreign_keys() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        crate::db::migrate(&conn).unwrap();
+
+        let mk = |id: i64, title: &str, cat: &str, pid: Option<i64>| ImportRow {
+            id,
+            title: title.into(),
+            note: None,
+            category: Some(cat.into()),
+            status: "active".into(),
+            deadline_type: "none".into(),
+            deadline_date: None,
+            priority: Some(1),
+            created_time: "2026-12-04T08:00:00Z".into(),
+            completed_time: None,
+            updated_time: None,
+            parent_id: pid,
+            show_in_next: 0,
+            deleted: 0,
+            order_index: None,
+            reminder_time: None,
+            reminder_done: 0,
+            time_slot: "none".into(),
+            sync_id: None,
+            deleted_at: None,
+            wait_auto_next: Some(0),
+            archived_at: None,
+            repeat_rule: None,
+            next_due_date: None,
+            repeat_skips: None,
+            next_order_index: None,
+            converted_at: None,
+        };
+
+        // 模拟导出按 id 升序：子任务 id=1 先于父项目 id=10
+        let mut rows = vec![mk(1, "子任务", "next_action", Some(10)), mk(10, "父项目", "project", None)];
+        validate_import_rows(&conn, &mut rows).unwrap();
+        upsert_import_rows_in_conn(&conn, &rows).unwrap();
+
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM transactions", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 2);
     }
 }
 

@@ -31,7 +31,7 @@ import {
   AUTOSCROLL_EDGE_PX,
   AUTOSCROLL_STEP_PX,
   findScrollableAncestor,
-  rowHalfOf,
+  stabilizeRowHalf,
   nearestRowEl,
   enterDragVisuals,
   exitDragVisuals,
@@ -339,8 +339,15 @@ export default function NextView({
       }
       if (!li) return { rowId: null, half: "top" };
       const r = li.getBoundingClientRect();
-      const half = rowHalfOf(r.top, r.height, ev.clientY);
-      return { rowId: Number(li.dataset.dragIdx), half };
+      const rowId = Number(li.dataset.dragIdx);
+      const half = stabilizeRowHalf(
+        { id: overIdxRef.current, half: overHalfRef.current },
+        rowId,
+        r.top,
+        r.height,
+        ev.clientY,
+      );
+      return { rowId, half };
     };
     // 自动滚动（auto-scroll）：拖到列表上下边缘时，让实际可滚动祖先自己滚，
     // 并实时把落点行标到当前列表根（listRoot）露出来的最前/最后一行，松手即可排到两端。
@@ -569,7 +576,9 @@ export default function NextView({
             }
           }
         } else {
-          const h = hit(ev) ?? overSlotRef.current;
+          // 所见即所得：优先消费 move 阶段当前高亮的栏与行（overSlotRef / overIdxRef / overHalfRef），
+          // 仅当预览落点尚未产生时才按松手坐标重新采样兜底，消除松手瞬间手抖导致的错位。
+          const h = overSlotRef.current ?? hit(ev);
           if (h && h !== srcSlot) {
             // 跨栏：改分配时段（拖到左栏 = 取消分配），并支持精确插入位置。
             const dst = h === "left" ? "none" : h;
@@ -577,13 +586,16 @@ export default function NextView({
             const targetVisible = h === "left" || h === openSlot;
             let insertAt = dstIds.length; // 默认追加末尾（收起的文件夹无精确位置）
             if (targetVisible) {
-              const tList = h === "left"
-                ? (document.querySelector("[data-left-list] .tx-list") as HTMLElement | null)
-                : (document.querySelector(`[data-slot="${h}"] .tx-list`) as HTMLElement | null);
-              const rh = rowHalf(ev, tList);
-              let hitId = rh.rowId ?? overIdxRef.current;
-              let half: "top" | "bottom" = rh.half;
-              if (hitId == null && overHalfRef.current) half = overHalfRef.current;
+              let hitId = overIdxRef.current;
+              let half: "top" | "bottom" = overHalfRef.current ?? "top";
+              if (hitId == null) {
+                const tList = h === "left"
+                  ? (document.querySelector("[data-left-list] .tx-list") as HTMLElement | null)
+                  : (document.querySelector(`[data-slot="${h}"] .tx-list`) as HTMLElement | null);
+                const rh = rowHalf(ev, tList);
+                hitId = rh.rowId;
+                half = rh.half;
+              }
               if (hitId != null) {
                 const ti = dstIds.indexOf(hitId);
                 if (ti !== -1) insertAt = half === "top" ? ti : ti + 1;
@@ -604,14 +616,17 @@ export default function NextView({
             updateTx(did, { time_slot: dst });
             reorderNext(global);
           } else if (h && h === srcSlot) {
-            // 同栏内：拖动排序（按光标在目标行的上/下半决定插上还是插下；边缘自动滚动落点用镜像 ref 兜底）
-            const tList = srcSlot === "left"
-              ? (document.querySelector("[data-left-list] .tx-list") as HTMLElement | null)
-              : (document.querySelector(`[data-slot="${srcSlot}"] .tx-list`) as HTMLElement | null);
-            const rh = rowHalf(ev, tList);
-            let oId = rh.rowId;
-            let half = rh.half;
-            if (oId == null) { oId = overIdxRef.current; half = overHalfRef.current ?? "top"; }
+            // 同栏内：所见即所得，优先消费 move 阶段当前高亮的预览落点，避免松手瞬间重采样跳行。
+            let oId = overIdxRef.current;
+            let half: "top" | "bottom" = overHalfRef.current ?? "top";
+            if (oId == null) {
+              const tList = srcSlot === "left"
+                ? (document.querySelector("[data-left-list] .tx-list") as HTMLElement | null)
+                : (document.querySelector(`[data-slot="${srcSlot}"] .tx-list`) as HTMLElement | null);
+              const rh = rowHalf(ev, tList);
+              oId = rh.rowId;
+              half = rh.half;
+            }
             const listIds = listIdsOf(srcSlot);
             const cur = listIds.indexOf(did);
             const oi = oId != null ? listIds.indexOf(oId) : -1;

@@ -38,6 +38,7 @@ function mkHabit(over: Partial<Transaction> = {}): Transaction {
     next_due_date: null,
     repeat_skips: null,
     next_order_index: null,
+    converted_at: null,
     ...over,
   };
 }

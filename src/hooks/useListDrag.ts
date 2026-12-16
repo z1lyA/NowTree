@@ -6,7 +6,7 @@ import {
   AUTOSCROLL_STEP_PX,
   listRootOf,
   findScrollableAncestor,
-  rowHalfOf,
+  stabilizeRowHalf,
   nearestRowEl,
   enterDragVisuals,
   exitDragVisuals,
@@ -154,8 +154,12 @@ export function useListDrag() {
         }
         if (!li) return { idx: null, half: "top" };
         const rect = li.getBoundingClientRect();
-        const half = rowHalfOf(rect.top, rect.height, ev.clientY);
-        return { idx: Number(li.dataset.dragIdx), half };
+        const nextId = Number(li.dataset.dragIdx);
+        const prev = ref.current.lastOver
+          ? { id: ref.current.lastOver.idx, half: ref.current.lastOver.half }
+          : null;
+        const half = stabilizeRowHalf(prev, nextId, rect.top, rect.height, ev.clientY);
+        return { idx: nextId, half };
       };
 
       // 0.1.19：自动滚动（auto-scroll）。拖到列表上下边缘时让可滚动祖先自己滚，
@@ -353,14 +357,18 @@ export function useListDrag() {
                 }
               }
             }
-            // 列表内排序（默认行为）
-            let { idx, half } = rowHalf(ev);
-            // 0.1.19 修复：释放时若未精确命中行（idx 为 null），
-            // 回退到拖拽过程中 move 阶段已正确计算并高亮的最近落点（lastOver），
-            // 该兜底存的是事务 id，下方统一用 orderedIds.indexOf 转回下标。
-            if (idx == null && ref.current.lastOver) {
-              idx = ref.current.lastOver.idx;
-              half = ref.current.lastOver.half;
+            // 列表内排序（默认行为）：所见即所得，优先直接消费 move 阶段已高亮的预览落点，
+            // 仅在尚未产生预览落点（如极快松手）时才按松手坐标重新采样兜底。
+            const preview = ref.current.lastOver;
+            let idx: number | null;
+            let half: "top" | "bottom";
+            if (preview && preview.idx != null) {
+              idx = preview.idx;
+              half = preview.half;
+            } else {
+              const sampled = rowHalf(ev);
+              idx = sampled.idx;
+              half = sampled.half;
             }
             // 0.1.19 修复：data-drag-idx 绑定的是事务 id（非下标），
             // 必须把目标 id 转回 orderedIds 中的下标，才能正确做 splice 计算；

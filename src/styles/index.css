@@ -1685,3 +1685,113 @@ body.dragging-active .dropdown-menu {
   top: auto;
   bottom: calc(100% + 8px);
 }
+
+/* ===== 1.4.0 Stats 统计 ===== */
+.nav-sep { height: 1px; background: var(--border-subtle); margin: var(--space-2) var(--space-2); flex-shrink: 0; }
+.stats-view .view-header { justify-content: space-between; margin-bottom: var(--space-2); }
+.stats-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 4px; }
+.stats-card {
+  background: var(--bg-surface); border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xl); padding: 10px 16px;
+}
+.stats-kicker {
+  font-size: var(--text-md); font-weight: 500; color: var(--text-faint);
+  margin-bottom: 5px; letter-spacing: 0.02em;
+}
+
+/* 热力色：固定四档，用主题 accent 的混色，深浅主题自动适配 */
+.heat-cell { border: 0; padding: 0; cursor: pointer; font-family: inherit; background: transparent; }
+.heat-cell:disabled { cursor: default; }
+.heat-cell.heat-l1 { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); }
+.heat-cell.heat-l2 { background: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--text); }
+.heat-cell.heat-l3 { background: color-mix(in srgb, var(--accent) 70%, transparent); color: var(--text); }
+.heat-cell.heat-l4 { background: var(--accent); color: var(--on-accent); }
+.heat-cell.active { outline: 2px solid var(--accent); outline-offset: 1px; }
+.heat-cell:not(:disabled):hover { filter: brightness(1.12); }
+
+/* 今日时段 */
+.hour-strip { display: flex; gap: 3px; }
+.hour-col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.hour-col.rest { flex: none; width: 44px; }
+.hour-col.gap { margin-left: 10px; }
+.hour-col .heat-cell { height: 26px; border-radius: var(--radius-sm); }
+.hour-col .heat-cell.heat-l0 { border-bottom: 1px solid var(--border-subtle); border-radius: 0; }
+.hour-tick { height: 16px; margin-top: 3px; font-size: var(--text-md); color: var(--text-faint); white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* 月 / 年热力（固定最小高度，切换月/年时下方卡片不抖动） */
+.stats-cal-head { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 6px; }
+.stats-cal-title-wrap { display: flex; flex-direction: column; }
+.stats-cal-title-wrap .stats-kicker { margin-bottom: 2px; }
+.stats-cal-title { background: none; border: 0; padding: 0; font: inherit; font-size: var(--text-lg); font-weight: 600; color: var(--text); cursor: pointer; text-align: left; }
+.stats-cal-ctl { display: flex; align-items: center; gap: 6px; }
+.stats-cal-body { height: 244px; display: flex; flex-direction: column; justify-content: flex-start; }
+.stats-arrow {
+  width: 26px; height: 26px; border: 0; border-radius: var(--radius-md); background: transparent;
+  color: var(--text-muted); font-size: var(--text-lg); line-height: 1; cursor: pointer;
+}
+.stats-arrow:hover:not(:disabled) { background: var(--bg-hover); color: var(--text); }
+.stats-arrow:disabled { opacity: 0.3; cursor: default; }
+.month-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; }
+.month-grid:not(.compact) { height: 100%; grid-template-rows: auto repeat(var(--weeks, 5), 1fr); }
+.month-wd { text-align: center; font-size: var(--text-md); font-weight: 600; color: var(--text-faint); padding-bottom: 2px; }
+.month-day {
+  border-radius: var(--radius-md); padding: 5px 8px;
+  display: flex; align-items: flex-start; justify-content: flex-start;
+  font-size: var(--text-base); font-weight: 600; text-align: left;
+}
+.month-day.no-data { color: var(--text-faint); font-weight: 500; }
+.month-day.no-data.future { opacity: 0.55; }
+.month-day.today { box-shadow: inset 0 0 0 1px var(--accent-ring); }
+.month-grid.compact { gap: 2px; }
+.month-grid.compact .month-day { height: auto; aspect-ratio: 1; border-radius: 2px; padding: 0; }
+.stats-year { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px 14px; }
+.stats-mini .month-grid { max-width: 100px; }
+.stats-mini-title { background: none; border: 0; padding: 0; margin-bottom: 3px; font: inherit; font-size: var(--text-md); color: var(--text-muted); cursor: pointer; }
+.stats-mini-title:hover { color: var(--text); }
+
+/* 下方两列：左列两张卡片纵向叠放，右列清理卡片占满高度 */
+.stats-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: stretch; }
+.stats-left-col { display: flex; flex-direction: column; gap: 10px; }
+.stats-big { font-size: 32px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.stats-big.sm { font-size: 22px; }
+.stats-unit { font-size: var(--text-md); font-weight: 500; color: var(--text-muted); margin-left: 4px; }
+.stats-label { font-size: var(--text-md); color: var(--text-muted); }
+
+/* 完成概况（左列上卡） */
+.stats-summary { flex: 1; display: flex; flex-direction: column; justify-content: center; }
+.stats-summary-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 4px 0 2px; }
+.stats-summary-item { display: flex; align-items: baseline; gap: 8px; }
+
+/* 灵感转化（左列下卡） */
+.stats-conversion { flex: 1; display: flex; flex-direction: column; justify-content: center; }
+.stats-periods { display: flex; align-items: center; padding: 4px 0; }
+.stats-period { flex: 1; min-width: 0; }
+.stats-period + .stats-period { padding-left: var(--space-4); border-left: 1px solid var(--border-subtle); }
+.stats-period-line { margin-top: 6px; font-size: var(--text-md); white-space: nowrap; }
+.stats-dot { margin: 0 0.45em; color: var(--text-faint); }
+.stats-dest {
+  display: flex; align-items: center; gap: 16px; margin-top: 8px; padding-top: 8px;
+  border-top: 1px solid var(--border-subtle); font-size: var(--text-base); font-weight: 600;
+}
+.stats-dest-label { font-size: var(--text-md); font-weight: 400; color: var(--text-faint); }
+.stats-dest-item { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.stats-dest .nav-icon { width: 15px; height: 15px; }
+
+/* 清理（右列） */
+.stats-cleanup { display: flex; flex-direction: column; justify-content: center; }
+.stats-cleanup .stats-kicker { margin-bottom: 2px; }
+.stats-row { display: grid; grid-template-columns: 96px 1fr; align-items: center; column-gap: 10px; padding: 7px 0; }
+.stats-row + .stats-row { border-top: 1px solid var(--border-subtle); }
+.stats-row-title { font-size: var(--text-md); color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 热力格浮层：最多容纳 7 条，第 8 条起内部滚动 */
+.heat-popover {
+  position: fixed; z-index: 2000; width: 264px; padding: var(--space-2);
+  background: var(--bg-elevated); border: 1px solid var(--border);
+  border-radius: var(--radius-lg); box-shadow: var(--shadow-md);
+}
+.heat-popover-head { padding: 2px 6px var(--space-1); font-size: var(--text-md); color: var(--text-faint); }
+.heat-popover-list { list-style: none; margin: 0; padding: 0; max-height: 184px; overflow-y: auto; }
+.heat-popover-list li { display: flex; justify-content: space-between; gap: 10px; padding: 4px 6px; line-height: 18px; font-size: var(--text-base); border-radius: var(--radius-sm); }
+.heat-popover-list li:hover { background: var(--bg-hover); }
+.heat-popover-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.heat-popover-time { color: var(--text-faint); font-variant-numeric: tabular-nums; flex-shrink: 0; }

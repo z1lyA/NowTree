@@ -4,6 +4,34 @@
 
 ---
 
+## 1.4.0（2026-12-16）
+
+本次为 **Stats 统计视图**：新增侧栏第 7 项 `Stats`（快捷键 `7`），包含今日时段热力、月/年热力日历、灵感转化与清理情况四块，并顺带修复最小启动窗口不随主题切换的问题。
+
+### 新功能
+- **Stats 统计视图（`src/components/StatsView.tsx`、`src/services/statsService.ts`）**：
+  - **侧栏分组**：在 `Someday` 与 `Habits` 之间加入一条细分隔线（不加组标题），将「收集整理」与「回顾（Habits / Stats）」隔开；数字键 `7` 直达。
+  - **包含习惯开关**：顶部复用 `nowtree_include_habits` 偏好（与历史弹窗同步联动，默认关闭），控制热力与已完成总数是否计入习惯打卡。
+  - **今日时段热力（`HourStrip`）**：0 点至早时段起点合并为一格「休息格」，其后按小时一格，缝隙与刻度跟随「时段分界线」设置；按本地完成时间归类。
+  - **月 / 年热力日历（`MonthGrid`、`HeatPopover`）**：周一为周起点，固定四档（1 / 2–3 / 4–6 / 7+）绿色；按实际完成日着色；无数据日期不画灰格（月视图仅淡化数字、年视图留空）；年视图为 6×2 迷你月历，点月份可切回对应月；悬停有数据格子弹出就地浮层（最多容纳 7 条，8 条起内部滚动；引入 Safe Triangle 安全走廊，向浮层滑入时冻结相邻格切换，横向扫格子零延迟跟随）。
+  - **完成概况（`SummaryCard`）**：左列上方展示今日 / 本周 / 本月已完成总数（受「包含习惯」开关控制），与下方「灵感转化」纵向对齐右侧「清理」卡片；Stats 内部字号统一对齐 5 档阶梯（`13px` 起步）。
+  - **灵感转化（`ConversionCard`）**：新增 `converted_at` 列（`SCHEMA_VERSION = 5`，不回填老数据）；展示本周 / 本月转出数、平均在 Inbox 停留天数、转化率，以及本月去向分布（Next / Project / Waiting / Someday）。
+  - **清理情况（`CleanupCard`）**：展示已完成总数、最久未处理的 Inbox / Waiting / Someday（按 `created_time` 算天数与标题，无数据整行隐藏）。
+
+### 修复
+- **最小启动窗口跟随主题（`src/focus/main.tsx`）**：修正错读 `nowtree_theme` 键名（主窗口为 `nowtree.theme`）导致永远回退系统色的问题；改为复用 `applyStoredTheme()` / `refreshSystemTheme()`，并监听 `storage` 事件与低频复查，窗口开启时切换主题立即生效。
+- **拖拽排序落点所见即所得（`src/hooks/dragUtils.ts`、`src/hooks/useListDrag.ts`、`src/components/NextView.tsx`）**：松手时直接消费当前展示的预览落点（不再重新采样覆写）；缝隙回退改按行上下边界区间距离判定（消除不等高行跳行），并在中线 ±4px 增加滞后容差。
+- **备份导入外键顺序修复（`src-tauri/src/commands.rs`）**：`import_data` 事务内启用 `PRAGMA defer_foreign_keys = ON`，修复清空数据后重导备份时若存在子事务 `id` 小于父事务 `id` 触发 `FOREIGN KEY constraint failed` 的问题。
+- **默认窗口尺寸（`src-tauri/tauri.conf.json`）**：主窗口默认宽高由 `1000 × 700` 调整为 `1120 × 800`，配合 6×2 年视图与紧凑卡片，Stats 页整屏显示无需滚动。
+
+### 工程
+- 数据层：`src-tauri/src/db.rs`（`SCHEMA_VERSION = 5` 新增 `converted_at` 列与迁移单测）、`src-tauri/src/schema.sql`、`src-tauri/src/models.rs`、`src-tauri/src/commands.rs`（含 `import_allows_child_id_before_parent_id_under_foreign_keys` 单测）、`src/types/transaction.ts`、`src/data/memoryRepo.ts`、`src/data/memoryRepo.test.ts`。
+- 前端与视图：`src/services/statsService.ts`、`src/services/statsService.test.ts`、`src/components/StatsView.tsx`、`src/components/stats/{HourStrip,MonthGrid,HeatPopover,HeatPopover.test,SummaryCard,ConversionCard,CleanupCard}.tsx`、`src/components/navIcons.tsx`、`src/utils/historyPrefs.ts`、`src/components/{HistoryModal,ShortcutsModal,NextView}.tsx`、`src/hooks/{dragUtils,useListDrag}.ts`、`src/hooks/dragUtils.test.ts`、`src/App.tsx`、`src/styles/index.css`。
+- 版本号同步更新至 `1.4.0`（`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src/App.tsx`、`src-tauri/Cargo.lock`）。
+- 测试：前端 `vitest` 15 个文件 177 项全绿；Rust `cargo test` 7 项全绿；`tsc --noEmit`、`npm run build`、`cargo build --manifest-path src-tauri/Cargo.toml` 全部通过。
+
+---
+
 ## 1.3.4（2026-12-16）
 
 本次为 **Project 子任务联动补丁**：修复将 Project 最后一个未完成子任务拖到另一 Project 或删除后，原 Project 仅剩已完成子任务却冻结不自动归档的问题。

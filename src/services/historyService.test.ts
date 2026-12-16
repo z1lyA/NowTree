@@ -34,6 +34,7 @@ function mkTx(partial: Partial<Transaction> & { id: number; title: string }): Tr
     next_due_date: null,
     repeat_skips: null,
     next_order_index: null,
+    converted_at: null,
     ...partial,
   };
 }

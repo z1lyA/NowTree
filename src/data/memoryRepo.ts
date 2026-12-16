@@ -52,6 +52,7 @@ function makeTransaction(input: Partial<Transaction> & { title: string }): Trans
     next_due_date: input.next_due_date ?? null,
     repeat_skips: input.repeat_skips ?? null,
     next_order_index: input.next_order_index ?? null,
+    converted_at: input.converted_at ?? null,
   };
 }
 
@@ -184,16 +185,18 @@ export class MemoryTransactionRepository implements TransactionRepository {
     const t = this.items.find((x) => x.id === id);
     if (!t) throw new Error(`Transaction ${id} not found`);
     if (t.status !== "inbox") throw new Error(`Transaction ${id} is not in inbox`);
+    const now = nowISO();
     const next: Transaction = {
       ...t,
       title: input.title,
       note: input.note ?? null,
       category: input.category,
       status: "active",
+      converted_at: now,
       deadline_type: input.deadline_type ?? "none",
       deadline_date: input.deadline_date ?? null,
       priority: input.priority ?? null,
-      updated_time: nowISO(),
+      updated_time: now,
     };
     const idx = this.items.findIndex((x) => x.id === id);
     this.items[idx] = next;

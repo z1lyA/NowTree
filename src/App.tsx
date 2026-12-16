@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useRef, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState, useRef } from "react";
 import { appDataDir, join } from "@tauri-apps/api/path";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
@@ -7,6 +7,8 @@ import CategoryListView from "./components/CategoryListView";
 import ProjectListView from "./components/ProjectListView";
 import NextView from "./components/NextView";
 import HabitsView from "./components/HabitsView";
+import StatsView from "./components/StatsView";
+import { NAV_ICONS, type NavIconKey } from "./components/navIcons";
 import HistoryModal from "./components/HistoryModal";
 import TrashDrop from "./components/TrashDrop";
 import FocusDrop from "./components/FocusDrop";
@@ -38,45 +40,9 @@ import {
 
 // 侧边栏导航 key。
 // inbox → InboxView；project → 专用 ProjectListView（树状）；habits → 习惯视图；next/waiting/someday → 通用列表。
-type ViewKey = "inbox" | "next" | "project" | "waiting" | "someday" | "habits";
+type ViewKey = NavIconKey;
 
-// 侧边栏导航图标（16x16 线性，统一风格）
-const NAV_ICONS: Record<ViewKey, ReactNode> = {
-  inbox: (
-    <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-      <path d="M4 7h16M4 12h16M4 17h10" />
-    </svg>
-  ),
-  next: (
-    <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-      <circle cx="12" cy="12" r="9" />
-      <path d="M12 7v5l3 2" />
-    </svg>
-  ),
-  project: (
-    <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-      <path d="M3 7a2 2 0 012-2h5l2 2h7a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z" />
-    </svg>
-  ),
-  waiting: (
-    <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-      <path d="M12 6v6l4 2" />
-      <circle cx="12" cy="12" r="9" />
-    </svg>
-  ),
-  someday: (
-    <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-      <path d="M12 3l2.4 5.2L20 9l-4 4 .9 5.6L12 16l-4.9 2.6L8 13 4 9l5.6-.8z" />
-    </svg>
-  ),
-  habits: (
-    <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-      <path d="M4 12a8 8 0 0114-5.3M20 4v4h-4M20 12a8 8 0 01-14 5.3M4 20v-4h4" />
-    </svg>
-  ),
-};
-
-// 侧边栏导航项：inbox 固定；四类从 CATEGORY_META 派生；第 6 项为习惯。
+// 侧边栏导航项：inbox 固定；四类从 CATEGORY_META 派生；第 6 项为习惯，第 7 项为统计。
 const NAV: { key: ViewKey; label: string }[] = [
   { key: "inbox", label: "Inbox" },
   ...CATEGORIES.map((c) => ({
@@ -84,6 +50,7 @@ const NAV: { key: ViewKey; label: string }[] = [
     label: CATEGORY_META[c].navLabel,
   })),
   { key: "habits", label: "Habits" },
+  { key: "stats", label: "Stats" },
 ];
 
 export default function App() {
@@ -136,7 +103,7 @@ export default function App() {
       else if (t.category === "waiting") waiting++;
       else if (t.category === "someday") someday++;
     }
-    return { inbox: inbox.length, next, project, waiting, someday, habits };
+    return { inbox: inbox.length, next, project, waiting, someday, habits, stats: 0 };
   }, [inbox.length, active]);
 
   // 0.1.19：toast / 主题 / 提醒扫描 / deadline 归一 抽离为独立 hook，降低 App 体积。
@@ -310,6 +277,7 @@ export default function App() {
         "4": "waiting",
         "5": "someday",
         "6": "habits",
+        "7": "stats",
       };
       const v = map[e.key];
       if (v) {
@@ -360,8 +328,10 @@ export default function App() {
         <div className="brand">NowTree</div>
         <nav className="nav">
           {NAV.map((n) => (
+            <Fragment key={n.key}>
+            {/* 1.4.0：「事务」与「回顾」两组之间只用一条细线分隔，不写组标题 */}
+            {n.key === "habits" && <div className="nav-sep" aria-hidden="true" />}
             <a
-              key={n.key}
               data-cat={n.key}
               className={`nav-item ${view === n.key ? "active" : ""}`}
               href="#"
@@ -378,14 +348,15 @@ export default function App() {
             >
               {NAV_ICONS[n.key]}
               <span>{n.label}</span>
-              <span className="nav-count">{navCounts[n.key]}</span>
+              {n.key !== "stats" && <span className="nav-count">{navCounts[n.key]}</span>}
             </a>
+            </Fragment>
           ))}
         </nav>
 
         {/* 左下角：版本 + 更多菜单（历史 / 主题 / 设置 / 更新） */}
         <div className="sidebar-foot">
-          <span className="num">v1.3.4</span>
+          <span className="num">v1.4.0</span>
           <div className="side-drop">
             <button
               ref={menuBtnRef}
@@ -486,7 +457,7 @@ export default function App() {
             <span>检查更新</span>
           </button>
           <div className="side-menu-sep" />
-          <div className="side-menu-version">v1.3.4 · 本地 SQLite</div>
+          <div className="side-menu-version">v1.4.0 · 本地 SQLite</div>
           <div className="side-menu-motto">种一棵树最好的时间是十年前，其次是现在</div>
         </div>
       )}
@@ -499,6 +470,7 @@ export default function App() {
         {view === "waiting" && <CategoryListView category="waiting" />}
         {view === "someday" && <CategoryListView category="someday" />}
         {view === "habits" && <HabitsView />}
+        {view === "stats" && <StatsView />}
       </main>
 
       {historyOpen && <HistoryModal onClose={() => setHistoryOpen(false)} />}

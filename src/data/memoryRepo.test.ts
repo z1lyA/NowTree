@@ -90,6 +90,19 @@ describe("MemoryTransactionRepository A3 引用相等修复（1.0.1）", () => {
     expect(converted.id).toBe(inbox.id);
   });
 
+  it("convertFromInbox 写入 converted_at，而直接新建的事务保持 null", async () => {
+    const inbox = await repo.create({ title: "灵感", status: "inbox" });
+    expect(inbox.converted_at).toBeNull();
+    const converted = await repo.convertFromInbox(inbox.id, {
+      title: "灵感",
+      category: "waiting",
+    });
+    expect(converted.converted_at).toBeTruthy();
+    expect(converted.converted_at).toBe(converted.updated_time);
+    const direct = await repo.create({ title: "直接建的", status: "active", category: "next_action" });
+    expect(direct.converted_at).toBeNull();
+  });
+
   it("clear_completed=true 时显式清空 completed_time 并保留 active 状态", async () => {
     const done = await repo.update(t.id, {
       status: "completed",

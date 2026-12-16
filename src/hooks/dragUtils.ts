@@ -5,6 +5,7 @@ export const LONG_PRESS_MS = 220; // 长按阈值
 export const DRAG_THRESHOLD = 10; // 长按前移动超过此像素视为滑动/滚动，取消拖拽
 export const AUTOSCROLL_EDGE_PX = 52; // 拖到列表上下边缘多近才触发自动滚动
 export const AUTOSCROLL_STEP_PX = 3; // 自动滚动每帧滚动的像素（正负表示方向）
+export const HALF_HYSTERESIS_PX = 4; // 1.4.0：中线 ±4px 内保持上次上/下半判定，避免手抖导致绿线与落点跳变
 
 // 拖拽行的列表根（.tx-list 或 .tx-children），用于限定自动滚动的首末行。
 export function listRootOf(el: Element | null): HTMLElement | null {
@@ -37,8 +38,26 @@ export function rowHalfOf(rectTop: number, rectHeight: number, clientY: number):
   return clientY < rectTop + rectHeight / 2 ? "top" : "bottom";
 }
 
+// 1.4.0：带滞后的上/下半判定——在同一行上且光标距中线在 hysteresisPx 内时，维持上次方向，
+// 防止松手瞬间 1-2px 微抖让预览绿线和最终落点翻面。
+export function stabilizeRowHalf(
+  prev: { id: number | null; half: "top" | "bottom" | null } | null,
+  nextId: number,
+  rectTop: number,
+  rectHeight: number,
+  clientY: number,
+  hysteresisPx: number = HALF_HYSTERESIS_PX,
+): "top" | "bottom" {
+  if (prev && prev.id === nextId && prev.half != null) {
+    const mid = rectTop + rectHeight / 2;
+    if (Math.abs(clientY - mid) <= hysteresisPx) return prev.half;
+  }
+  return rowHalfOf(rectTop, rectHeight, clientY);
+}
+
 // 纯函数：在候选行里找「最接近光标 Y」的行 id（带 valid 过滤、排除自身 id）。
-// 把几何喂进来即可测试，不依赖真实 DOM。
+// 1.4.0：改按到行上下边界区间 [top, bottom] 的垂直距离判定，不再比较到中心点的距离；
+// 否则高行（带备注/日期）与矮行之间的缝隙会被中心点更近的矮行抢走，导致落点跳行。
 export function nearestRowId(
   rows: RowRect[],
   clientY: number,
@@ -49,11 +68,12 @@ export function nearestRowId(
   let minDist = Infinity;
   for (const r of rows) {
     if (!valid.has(r.id) || r.id === selfId) continue;
-    const mid = r.top + r.height / 2;
-    const dist = Math.abs(clientY - mid);
+    const bottom = r.top + r.height;
+    const dist = clientY < r.top ? r.top - clientY : clientY > bottom ? clientY - bottom : 0;
     if (dist < minDist) {
       minDist = dist;
       best = r.id;
+      if (dist === 0) break;
     }
   }
   return best;
