@@ -63,6 +63,17 @@
   --warn: #D6A25E;
   --warn-soft: rgba(214, 162, 94, 0.14);
 
+  /* 月度尤加利树配色（深色） */
+  --tree-bark: #8E7F72;
+  --tree-bark-shade: rgba(20, 18, 16, 0.36);
+  --tree-shadow: rgba(0, 0, 0, 0.38);
+  --tree-leaf-deep: color-mix(in srgb, var(--accent) 68%, #1C2623);
+  --tree-leaf-mid: var(--accent);
+  --tree-leaf-light: color-mix(in srgb, var(--accent) 72%, #DCE8E3);
+  --tree-vein: rgba(220, 234, 229, 0.28);
+  --tree-bloom: var(--warn);
+  --tree-bloom-hi: color-mix(in srgb, var(--warn) 65%, #FFF2D6);
+
   /* 阴影 */
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.32);
   --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.42);
@@ -572,6 +583,12 @@ body.dragging-active .dropdown-menu {
 }
 
 /* ===== 侧栏底部与悬浮菜单 ===== */
+.sidebar-tree {
+  display: flex; align-items: flex-end; justify-content: center;
+  margin: auto -3px 0; padding: var(--space-2) 0 0;
+  flex-shrink: 0; line-height: 0;
+}
+.sidebar-tree .euca-tree { display: block; }
 .sidebar-foot {
   margin-top: var(--space-3);
   padding: 10px var(--space-2) 2px;
@@ -809,6 +826,17 @@ body.dragging-active .dropdown-menu {
   --danger-ring: rgba(214, 69, 80, 0.40);
   --warn: #C58A36;
   --warn-soft: rgba(197, 138, 54, 0.12);
+
+  /* 月度尤加利树配色（浅色） */
+  --tree-bark: #7D6D5E;
+  --tree-bark-shade: rgba(58, 46, 36, 0.28);
+  --tree-shadow: rgba(22, 24, 29, 0.12);
+  --tree-leaf-deep: color-mix(in srgb, var(--accent) 78%, #1F322C);
+  --tree-leaf-mid: var(--accent);
+  --tree-leaf-light: color-mix(in srgb, var(--accent) 68%, #C9DDD6);
+  --tree-vein: rgba(255, 255, 255, 0.34);
+  --tree-bloom: var(--warn);
+  --tree-bloom-hi: color-mix(in srgb, var(--warn) 60%, #FFF4D6);
 
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.035);
   --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.06);

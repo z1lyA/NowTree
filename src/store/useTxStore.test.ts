@@ -203,5 +203,35 @@ describe("useTxStore 物理删除、快照撤销、归档与 Project 联动（1.
 
     expect(useTxStore.getState().active.some((t) => t.id === projA.id)).toBe(false);
     expect(useTxStore.getState().active.some((t) => t.id === kidsA[2].id && t.parent_id === projB.id)).toBe(true);
+    expect(useTxStore.getState().history.some((t) => t.id === projA.id)).toBe(true);
+  });
+
+  it("普通任务与 Project 子任务完成及整组自动归档后，无需手动 loadHistory 即同步刷新 history", async () => {
+    await useTxStore.getState().createTx({
+      title: "即时同步任务",
+      category: "next_action",
+      status: "active",
+    });
+    const normal = useTxStore.getState().active.find((t) => t.title === "即时同步任务")!;
+    await useTxStore.getState().toggleComplete(normal.id);
+    expect(useTxStore.getState().history.some((t) => t.id === normal.id)).toBe(true);
+
+    await useTxStore.getState().createTx({
+      title: "同步项目",
+      category: "project",
+      status: "active",
+    });
+    const proj = useTxStore.getState().active.find((t) => t.title === "同步项目")!;
+    await useTxStore.getState().addChild(proj.id, { title: "子任务1" });
+    await useTxStore.getState().addChild(proj.id, { title: "子任务2" });
+    const kids = useTxStore.getState().active.filter((t) => t.parent_id === proj.id);
+
+    await useTxStore.getState().toggleComplete(kids[0].id);
+    expect(useTxStore.getState().history.some((t) => t.id === kids[0].id)).toBe(true);
+    expect(useTxStore.getState().history.some((t) => t.id === proj.id)).toBe(false);
+
+    await useTxStore.getState().toggleComplete(kids[1].id);
+    expect(useTxStore.getState().history.some((t) => t.id === kids[1].id)).toBe(true);
+    expect(useTxStore.getState().history.some((t) => t.id === proj.id)).toBe(true);
   });
 });

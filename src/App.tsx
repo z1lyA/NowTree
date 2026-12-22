@@ -9,6 +9,7 @@ import NextView from "./components/NextView";
 import HabitsView from "./components/HabitsView";
 import StatsView from "./components/StatsView";
 import { NAV_ICONS, type NavIconKey } from "./components/navIcons";
+import EucalyptusTree from "./components/EucalyptusTree";
 import HistoryModal from "./components/HistoryModal";
 import TrashDrop from "./components/TrashDrop";
 import FocusDrop from "./components/FocusDrop";
@@ -28,6 +29,8 @@ import { useWeeklyReview } from "./hooks/useWeeklyReview";
 import { useDailyDigest } from "./hooks/useDailyDigest";
 import { resetStaleReminderMarksOnce } from "./utils/reminderMarks";
 import { isHabitDueToday, isHabitTx } from "./services/habitService";
+import { mergeRows } from "./services/statsService";
+import { formatTreeTooltip, monthKeyOf, summarizeMonthTree } from "./services/treeService";
 import { saveFocusIds } from "./utils/focusList";
 import { checkForUpdate, openReleasesPage } from "./services/updateCheck";
 import type { AvailableUpdate } from "./services/updateCheck";
@@ -86,6 +89,22 @@ export default function App() {
   const normalizeDeadlines = useTxStore((s) => s.normalizeDeadlines);
   const inbox = useTxStore((s) => s.inbox);
   const active = useTxStore((s) => s.active);
+  const history = useTxStore((s) => s.history);
+
+  // 1.5.0：侧栏月度尤加利树数据（跨月/跨日惰性重算，无定时器）
+  const treeRows = useMemo(() => mergeRows(history, active, inbox), [history, active, inbox]);
+  const treeNow = new Date();
+  const currentMonthKey = monthKeyOf(treeNow);
+  const currentDay = treeNow.getDate();
+  const monthlyTree = useMemo(() => {
+    const d = new Date(
+      Number(currentMonthKey.slice(0, 4)),
+      Number(currentMonthKey.slice(5, 7)) - 1,
+      currentDay,
+    );
+    return summarizeMonthTree(treeRows, currentMonthKey, d);
+  }, [treeRows, currentMonthKey, currentDay]);
+  const treeTooltip = formatTreeTooltip(monthlyTree);
 
   const navCounts = useMemo<Record<ViewKey, number>>(() => {
     let next = 0;
@@ -127,12 +146,13 @@ export default function App() {
     (async () => {
       await loadActive();
       await loadInbox();
+      await loadHistory();
       if (!cancelled) setDataReady(true);
     })();
     return () => {
       cancelled = true;
     };
-  }, [loadActive, loadInbox]);
+  }, [loadActive, loadInbox, loadHistory]);
 
   // 1.1.5：右下角提醒窗口的回写 / 跳转（两窗口通过事件协作）。
   //   nowtree:data-changed   —— 弹窗里「完成 / 稍后」已写库，主窗口刷新列表；
@@ -150,6 +170,7 @@ export default function App() {
         unDataChanged = await listen("nowtree:data-changed", () => {
           void loadActive();
           void loadInbox();
+          void loadHistory();
         });
         unOpenView = await listen<string>("nowtree:open-view", (e) => {
           if (e.payload === "inbox") setView("inbox");
@@ -178,7 +199,7 @@ export default function App() {
       unFocusState?.();
       unFocusComplete?.();
     };
-  }, [loadActive, loadInbox, checkReminders]);
+  }, [loadActive, loadInbox, loadHistory, checkReminders]);
 
   // C11 修复：挂载时解析真实数据文件绝对路径（依赖 Tauri 的 appDataDir，
   // 由 identifier 决定，不随用户名/系统写死）。浏览器预览环境给出内存提示。
@@ -353,6 +374,17 @@ export default function App() {
             </Fragment>
           ))}
         </nav>
+
+        {/* 1.5.0：侧栏底部裸放月度尤加利树（零边框、零常驻文字，方案 A 饱满展示） */}
+        <div className="sidebar-tree" title={treeTooltip}>
+          <EucalyptusTree
+            growth={monthlyTree.growth}
+            doneCount={monthlyTree.doneCount}
+            width={176}
+            height={132}
+            ariaLabel={treeTooltip}
+          />
+        </div>
 
         {/* 左下角：版本 + 更多菜单（历史 / 主题 / 设置 / 更新） */}
         <div className="sidebar-foot">

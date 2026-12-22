@@ -220,12 +220,14 @@ export const useTxStore = create<TxStore>((set, get) => ({
           await transactionRepo.update(parent.id, { status: "completed", completed_time: now });
           const groupIds = [parent.id, ...siblings.map((c) => c.id)];
           await get().archiveIds(groupIds);
+          await get().loadHistory();
           showToast("原项目已完成", {
             label: "撤销",
             onClick: async () => {
               await get().unarchiveIds(groupIds);
               await get().updateTx(parent.id, { status: "active", clear_completed: true });
               await get().updateTx(id, { parent_id: prevParentId });
+              await get().loadHistory();
             },
           });
         }
@@ -305,6 +307,7 @@ export const useTxStore = create<TxStore>((set, get) => ({
           });
           const groupIds = [parent.id, ...siblings.map((c) => c.id)];
           await get().archiveIds(groupIds);
+          await get().loadHistory();
           showToast("项目已完成", {
             label: "撤销",
             onClick: async () => {
@@ -318,11 +321,13 @@ export const useTxStore = create<TxStore>((set, get) => ({
                 clear_completed: true,
                 show_in_next: prevShowInNext,
               });
+              await get().loadHistory();
             },
           });
           return;
         }
       }
+      await get().loadHistory();
       showToast("已完成", {
         label: "撤销",
         onClick: async () => {
@@ -331,6 +336,7 @@ export const useTxStore = create<TxStore>((set, get) => ({
             clear_completed: true,
             show_in_next: prevShowInNext,
           });
+          await get().loadHistory();
         },
       });
       return;
@@ -344,6 +350,7 @@ export const useTxStore = create<TxStore>((set, get) => ({
       archived_at: now,
     });
     set((s) => ({ active: s.active.filter((x) => x.id !== id) }));
+    await get().loadHistory();
     showToast("已完成", {
       label: "撤销",
       onClick: async () => {
@@ -352,7 +359,7 @@ export const useTxStore = create<TxStore>((set, get) => ({
           clear_completed: true,
           clear_archived: true,
         });
-        await get().loadActive();
+        await Promise.all([get().loadActive(), get().loadHistory()]);
       },
     });
   },
@@ -413,6 +420,7 @@ export const useTxStore = create<TxStore>((set, get) => ({
             const now = nowISO();
             await transactionRepo.update(parent.id, { status: "completed", completed_time: now });
             await get().archiveIds([parent.id, ...siblings.map((c) => c.id)]);
+            await get().loadHistory();
           }
         }
       }
