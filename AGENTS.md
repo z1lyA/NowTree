@@ -21,7 +21,7 @@
    cargo build --manifest-path src-tauri/Cargo.toml
    ```
 4. **用户验收**：交付时附验收清单（改了什么、怎么验、风险/限制、下一步建议），由用户自跑 `scripts/run-dev.bat` 验收；**不要主动启动 dev server**。
-5. **打包提醒**：用户验收通过后，主动提醒用户运行 `scripts/build-release.bat` 生成安装包。
+5. **一站式发版**：用户验收通过并明确说「可以发版 / 发 X.Y.Z」后，由 Agent 按 `docs/agents/release.md` 完整执行：同步 4 处版本号 → 写 `CHANGELOG.md` 与 Release 文案 → 跑四项自检 → 运行 `scripts/build-release.bat` 打包签名并核对 `latest.json` → 提交、`push main`、打 tag 并创建 GitHub Release（仅说「可以提交」不发版时，只执行提交，不改版本号、不打包、不发 Release）。
 6. **提交红线**：**只有用户明确说「已验收 / 可以提交」后**才执行 commit / push / Release；禁止 force push、破坏性 git 操作、擅自删文件或修改用户数据。
 7. **提交格式**：`<type>[-<scope>]: <一句话>`（不写版本号，一次提交只做一件事；完整 type 表见 `docs/agents/release.md`）。提交前先查 `git status`。
 

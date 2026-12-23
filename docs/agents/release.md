@@ -50,10 +50,15 @@
 
 ## 5. 发布流程
 
-1. 用户验收通过，且 `scripts/build-release.bat` 已跑完（产出 `src-tauri/target/release/NowTree.exe`、`bundle/nsis/NowTree_X.Y.Z_x64-setup.exe`、`bundle/msi/NowTree_X.Y.Z_x64_en-US.msi`，以及 `bundle/latest.json`）。
-2. 提交前检查 `git status`（勿带入 `dist/`、`target/`、`Materials/`、临时文件），然后 commit 并推送 `main`。
-3. 打标签并推送：`git tag vX.Y.Z` → `git push origin vX.Y.Z`。
-4. 创建 GitHub Release（**必须带 `latest.json` 附件**，否则应用内检查更新 404）：
+当用户验收通过并明确批准发版 `X.Y.Z` 后，由 Agent 严格按以下顺序一站式执行（**禁止在未升版本号前运行 `build-release.bat`**，防止误覆写旧版本安装包）：
+
+1. 同步 4 处版本号至 `X.Y.Z`（见 §1），并更新 `CHANGELOG.md`（§2）与 `Materials/release_notes/RELEASE_NOTES_vX.Y.Z.md`（§3）。
+2. 跑完四项自检（`tsc --noEmit`、`npm test`、`npm run build`、`cargo build --manifest-path src-tauri/Cargo.toml`，同时自动更新 `Cargo.lock`）。
+3. 运行 `cmd /c scripts\build-release.bat`（全程无交互，自动使用 `Materials/updater/nowtree-updater.key` 签名并生成 `bundle/latest.json`），产出 `NowTree.exe`、`bundle/nsis/NowTree_X.Y.Z_x64-setup.exe`、`bundle/msi/NowTree_X.Y.Z_x64_en-US.msi` 与 `bundle/latest.json`。
+4. 核对 `bundle/latest.json` 中的 `version` 与 `X.Y.Z` 一致、附件 URL 文件名与实际产出文件完全一致。
+5. 提交前检查 `git status`（勿带入 `dist/`、`target/`、`Materials/`、临时文件），然后 commit 并推送 `main`。
+6. 打标签并推送：`git tag vX.Y.Z` → `git push origin vX.Y.Z`。
+7. 创建 GitHub Release（**必须带 `latest.json` 附件**，否则应用内检查更新 404）：
    ```powershell
    gh release create vX.Y.Z --title "NowTree X.Y.Z" `
      --notes-file "Materials/release_notes/RELEASE_NOTES_vX.Y.Z.md" `
@@ -61,7 +66,7 @@
      "src-tauri/target/release/bundle/msi/NowTree_X.Y.Z_x64_en-US.msi" `
      "src-tauri/target/release/bundle/latest.json"
    ```
-5. 核对：Release 为 Latest、非 Draft / Pre-release，三个附件齐全；`latest.json` 的 `version` 与 tag 一致、`url` 指向的附件名与实际一致。
+8. 核对：Release 为 Latest、非 Draft / Pre-release，三个附件齐全且版本一致。
 
 ## 6. 文档同步
 
