@@ -21,12 +21,21 @@ export interface HabitLogItem {
   kind: "done" | "skip";
 }
 
+export interface HabitRecentDay {
+  date: string; // YYYY-MM-DD
+  dayLabel: string; // 日期号（如 "23"）
+  done: boolean;
+  skipped: boolean;
+  isToday: boolean;
+}
+
 export interface HabitProgress {
   target: number;
   done: number;
   displayMode: "dots" | "bar";
   dots: boolean[]; // target <= 7 时使用
-  streak: number;
+  /** 1.5.0：累计达标周期数（只增不减，漏掉不归零）：daily=天，周型=周，月型=月。 */
+  total: number;
   unit: "天" | "周" | "月";
   recentLogs: HabitLogItem[];
 }
@@ -228,6 +237,43 @@ export function habitCompletionDates(habit: Transaction, history: Transaction[])
   return dates;
 }
 
+// 收集某条习惯在指定本地日期（YYYY-MM-DD）的全部未删除已完成历史行（用于近 7 天补勾/取消）
+export function habitCompletionRowsOnDay(
+  habitId: number,
+  history: Transaction[],
+  dayKey: string,
+): Transaction[] {
+  return history.filter((r) => {
+    if (r.deleted || r.status !== "completed") return false;
+    if (r.parent_id !== habitId && r.id !== habitId) return false;
+    const raw = r.completed_time ?? r.updated_time ?? r.created_time;
+    const d = new Date(raw);
+    return !Number.isNaN(d.getTime()) && fmtLocalDate(d) === dayKey;
+  });
+}
+
+// 生成近 N 天（默认 7 天，按时间从旧到新排列）的完成/跳过状态，供详情弹窗点击补勾或取消
+export function recentDaysForHabit(
+  habit: Transaction,
+  history: Transaction[],
+  todayYmd: string = fmtLocalDate(new Date()),
+  count = 7,
+): HabitRecentDay[] {
+  const doneSet = new Set(habitCompletionDates(habit, history));
+  const skipSet = new Set(parseSkips(habit.repeat_skips));
+  const safeCount = Math.max(1, count);
+  return Array.from({ length: safeCount }, (_, i) => {
+    const date = addDays(todayYmd, -(safeCount - 1 - i));
+    return {
+      date,
+      dayLabel: String(Number(date.slice(8, 10))),
+      done: doneSet.has(date),
+      skipped: skipSet.has(date),
+      isToday: date === todayYmd,
+    };
+  });
+}
+
 function isScheduledOn(rule: RepeatRule, d: Date): boolean {
   if (rule.kind === "daily") return true;
   if (rule.kind === "weekly_days") return (rule.days ?? []).includes(isoWeekday(d));
@@ -302,31 +348,23 @@ export function computeNextDueAfterSkip(rule: RepeatRule, now: Date = new Date()
   return nextCalendarDateAfter(rule, today);
 }
 
-function periodUnitOf(rule: RepeatRule): "天" | "周" | "月" {
+function totalUnitOf(rule: RepeatRule): "天" | "周" | "月" {
   if (rule.kind === "daily") return "天";
   if (rule.kind === "weekly_count" || rule.kind === "weekly_days") return "周";
   return "月";
 }
 
-// 惰性计算本周期进度、连续达标数与近期日志
+// 惰性计算本周期进度、累计完成量与近期日志
 export function computeHabitProgress(
   habit: Transaction,
   history: Transaction[],
   now: Date = new Date(),
 ): HabitProgress {
   const rule = parseRepeatRule(habit.repeat_rule) ?? { kind: "daily", defaultSlot: "none" };
-  const today = fmtLocalDate(now);
   const doneList = habitCompletionDates(habit, history);
   const doneSet = new Set(doneList);
   const skipList = parseSkips(habit.repeat_skips);
-  const skipSet = new Set(skipList);
-  const unit = periodUnitOf(rule);
-
-  const createdDate = (() => {
-    const d = new Date(habit.created_time);
-    return Number.isNaN(d.getTime()) ? today : fmtLocalDate(d);
-  })();
-  const earliestDate = [createdDate, ...doneList, ...skipList].sort()[0] ?? today;
+  const unit = totalUnitOf(rule);
 
   // 1. 本周期进度与目标点/细条
   let target = 1;
@@ -380,123 +418,80 @@ export function computeHabitProgress(
     }).length;
   }
 
-  // 2. 连续达标计算（惰性按本地日期回溯）
-  let streak = 0;
-
+  // 2. 1.5.0：按周期类型累计达标数（零惩罚、漏掉周期不归零）：
+  //    - daily：去重完成天数（天）
+  //    - weekly_count：完成数 >= 目标的自然周数（周）
+  //    - monthly_count：完成数 >= 目标的自然月数（月）
+  //    - weekly_days：该周全部指定日均已完成或跳过且至少完成 1 次的自然周数（周）
+  //    - monthly_days：该月全部有效指定日均已完成或跳过且至少完成 1 次的自然月数（月）
+  let total = 0;
   if (rule.kind === "daily") {
-    let cursor = doneSet.has(today) || skipSet.has(today) ? today : addDays(today, -1);
-    while (cursor >= earliestDate) {
-      if (doneSet.has(cursor)) {
-        streak++;
-        cursor = addDays(cursor, -1);
-      } else if (skipSet.has(cursor)) {
-        cursor = addDays(cursor, -1);
-      } else {
-        break;
-      }
-    }
+    total = doneSet.size;
   } else if (rule.kind === "weekly_count") {
-    const curMon = mondayOf(now);
-    const curSun = addDays(curMon, 6);
     const req = rule.count ?? 1;
-    const curDone = doneList.filter((d) => d >= curMon && d <= curSun).length;
-    if (curDone >= req) streak++;
-    let mon = addDays(curMon, -7);
-    const minMon = mondayOf(parseLocalDate(earliestDate));
-    while (mon >= minMon) {
-      const sun = addDays(mon, 6);
-      const cnt = doneList.filter((d) => d >= mon && d <= sun).length;
-      if (cnt < req) break;
-      streak++;
-      mon = addDays(mon, -7);
+    const byWeek = new Map<string, number>();
+    for (const ymd of doneList) {
+      const mon = mondayOf(parseLocalDate(ymd));
+      byWeek.set(mon, (byWeek.get(mon) ?? 0) + 1);
+    }
+    for (const cnt of byWeek.values()) {
+      if (cnt >= req) total++;
     }
   } else if (rule.kind === "monthly_count") {
     const req = rule.count ?? 1;
-    const curMs = monthStartOf(now);
-    const curMe = monthEndOf(now);
-    if (doneList.filter((d) => d >= curMs && d <= curMe).length >= req) streak++;
-    let y = now.getFullYear();
-    let m = now.getMonth() - 1;
-    const minMs = monthStartOf(parseLocalDate(earliestDate));
-    for (let guard = 0; guard < 120; guard++) {
-      if (m < 0) {
-        m = 11;
-        y--;
-      }
-      const d = new Date(y, m, 1);
-      const ms = monthStartOf(d);
-      if (ms < minMs) break;
-      const me = monthEndOf(d);
-      if (doneList.filter((x) => x >= ms && x <= me).length < req) break;
-      streak++;
-      m--;
+    const byMonth = new Map<string, number>();
+    for (const ymd of doneList) {
+      const ym = ymd.slice(0, 7);
+      byMonth.set(ym, (byMonth.get(ym) ?? 0) + 1);
+    }
+    for (const cnt of byMonth.values()) {
+      if (cnt >= req) total++;
     }
   } else if (rule.kind === "weekly_days") {
     const days = rule.days ?? [1];
-    const curMon = mondayOf(now);
-    const checkWeek = (mon: string, upTo: string): "met" | "skip_only" | "broken" => {
+    const skipSet = new Set(skipList);
+    const candidateWeeks = new Set<string>();
+    for (const ymd of doneList) {
+      candidateWeeks.add(mondayOf(parseLocalDate(ymd)));
+    }
+    for (const mon of candidateWeeks) {
       let hasDone = false;
+      let allCovered = true;
       for (const wd of days) {
         const ymd = addDays(mon, wd - 1);
-        if (ymd > upTo) continue;
         if (doneSet.has(ymd)) {
           hasDone = true;
         } else if (!skipSet.has(ymd)) {
-          return "broken";
+          allCovered = false;
+          break;
         }
       }
-      return hasDone ? "met" : "skip_only";
-    };
-    const curRes = checkWeek(curMon, today);
-    const allWeekScheduledPassed = days.every((wd) => addDays(curMon, wd - 1) <= today);
-    if (curRes === "met" && allWeekScheduledPassed) streak++;
-    if (curRes !== "broken") {
-      let mon = addDays(curMon, -7);
-      const minMon = mondayOf(parseLocalDate(earliestDate));
-      while (mon >= minMon) {
-        const res = checkWeek(mon, addDays(mon, 6));
-        if (res === "broken") break;
-        if (res === "met") streak++;
-        mon = addDays(mon, -7);
-      }
+      if (hasDone && allCovered) total++;
     }
   } else if (rule.kind === "monthly_days") {
     const days = rule.days ?? [1];
-    const checkMonth = (year: number, month: number, upTo: string): "met" | "skip_only" | "broken" => {
-      const lastDay = new Date(year, month + 1, 0).getDate();
-      const ym = `${year}-${pad2(month + 1)}`;
+    const skipSet = new Set(skipList);
+    const candidateMonths = new Set<string>();
+    for (const ymd of doneList) {
+      candidateMonths.add(ymd.slice(0, 7));
+    }
+    for (const ym of candidateMonths) {
+      const year = Number(ym.slice(0, 4));
+      const month0 = Number(ym.slice(5, 7)) - 1;
+      const lastDay = new Date(year, month0 + 1, 0).getDate();
+      const validDays = days.filter((d) => d <= lastDay);
       let hasDone = false;
-      for (const day of days) {
-        if (day > lastDay) continue;
+      let allCovered = validDays.length > 0;
+      for (const day of validDays) {
         const ymd = `${ym}-${pad2(day)}`;
-        if (ymd > upTo) continue;
-        if (doneSet.has(ymd)) hasDone = true;
-        else if (!skipSet.has(ymd)) return "broken";
-      }
-      return hasDone ? "met" : "skip_only";
-    };
-    const curY = now.getFullYear();
-    const curM = now.getMonth();
-    const curRes = checkMonth(curY, curM, today);
-    const lastDayCur = new Date(curY, curM + 1, 0).getDate();
-    const allCurPassed = days.filter((d) => d <= lastDayCur).every((d) => `${curY}-${pad2(curM + 1)}-${pad2(d)}` <= today);
-    if (curRes === "met" && allCurPassed) streak++;
-    if (curRes !== "broken") {
-      let y = curY;
-      let m = curM - 1;
-      const minMs = monthStartOf(parseLocalDate(earliestDate));
-      for (let guard = 0; guard < 120; guard++) {
-        if (m < 0) {
-          m = 11;
-          y--;
+        if (doneSet.has(ymd)) {
+          hasDone = true;
+        } else if (!skipSet.has(ymd)) {
+          allCovered = false;
+          break;
         }
-        const d = new Date(y, m, 1);
-        if (monthStartOf(d) < minMs) break;
-        const res = checkMonth(y, m, monthEndOf(d));
-        if (res === "broken") break;
-        if (res === "met") streak++;
-        m--;
       }
+      if (hasDone && allCovered) total++;
     }
   }
 
@@ -513,7 +508,7 @@ export function computeHabitProgress(
     done,
     displayMode: target <= 7 ? "dots" : "bar",
     dots,
-    streak,
+    total,
     unit,
     recentLogs,
   };

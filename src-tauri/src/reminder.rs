@@ -106,6 +106,8 @@ fn normalize_layout(layout: ReminderLayout) -> ReminderLayout {
 struct Slot {
     // 当前占用该槽的卡片 key；None 表示空闲可复用
     key: Option<String>,
+    // 当前占用该槽的卡片类型（如 "daily" / "reminder" / "weekly"），用于新摘要卡顶掉旧摘要卡
+    card_kind: Option<String>,
     // 页面挂载前暂存的卡片
     pending: Option<ReminderCard>,
     // 该槽页面是否已完成首次挂载取件
@@ -121,6 +123,7 @@ impl Default for Slot {
     fn default() -> Self {
         Self {
             key: None,
+            card_kind: None,
             pending: None,
             ready: false,
             height: DEFAULT_HEIGHT,
@@ -341,17 +344,49 @@ fn assign_cards(
     let state = app.state::<ReminderState>();
     let mut need_create: Vec<usize> = Vec::new();
     let mut to_emit: Vec<(usize, ReminderCard)> = Vec::new();
+    let mut to_hide_stale: Vec<usize> = Vec::new();
     let mut overflowed = 0usize;
+
+    // 新批次若含每日摘要卡（早/午/晚及 0 点晚安卡，kind == "daily"），
+    // 自动清理旧的仍在显示或排队的 daily 摘要卡，只保留最新一张；普通事务提醒与每周回顾不受影响。
+    let incoming_daily_keys: Vec<String> = cards
+        .iter()
+        .filter(|c| c.kind == "daily")
+        .map(|c| c.key.clone())
+        .collect();
 
     {
         let mut slots = state.slots.lock().unwrap_or_else(|e| e.into_inner());
         let mut overflow = state.overflow.lock().unwrap_or_else(|e| e.into_inner());
+
+        if !incoming_daily_keys.is_empty() {
+            overflow.retain(|c| c.kind != "daily" || incoming_daily_keys.contains(&c.key));
+            for (idx, slot) in slots.iter_mut().enumerate() {
+                if slot.card_kind.as_deref() == Some("daily") {
+                    let is_same = slot
+                        .key
+                        .as_deref()
+                        .map(|k| incoming_daily_keys.iter().any(|ik| ik == k))
+                        .unwrap_or(false);
+                    if !is_same {
+                        slot.key = None;
+                        slot.card_kind = None;
+                        slot.pending = None;
+                        slot.height = DEFAULT_HEIGHT;
+                        slot.order = 0;
+                        to_hide_stale.push(idx);
+                    }
+                }
+            }
+        }
+
         for card in cards {
             // 同 key 已占某槽：视为更新，直接推给该窗口
             if let Some(idx) = slots
                 .iter()
                 .position(|s| s.key.as_deref() == Some(card.key.as_str()))
             {
+                slots[idx].card_kind = Some(card.kind.clone());
                 if slots[idx].ready {
                     to_emit.push((idx, card));
                 } else {
@@ -373,6 +408,9 @@ fn assign_cards(
                 }
             };
             slots[idx].key = Some(card.key.clone());
+            slots[idx].card_kind = Some(card.kind.clone());
+            // 刚释放的旧槽若被本轮新卡立刻复用，不应再被当作旧窗隐藏
+            to_hide_stale.retain(|&s| s != idx);
             // 发一个到达序号：后续排布按它排序，确保新卡总在末尾
             slots[idx].order = state.order_gen.fetch_add(1, Ordering::SeqCst);
             let exists = app.get_webview_window(&slot_label(idx)).is_some();
@@ -385,6 +423,13 @@ fn assign_cards(
                     need_create.push(idx);
                 }
             }
+        }
+    }
+
+    // 隐藏未被复用的旧 daily 摘要窗（锁已释放）
+    for idx in to_hide_stale {
+        if let Some(win) = app.get_webview_window(&slot_label(idx)) {
+            let _ = set_visible_without_activation(&win, false);
         }
     }
 
@@ -486,12 +531,13 @@ pub async fn show_reminder_cards(
         .clone();
 
     if foreground_fullscreen() {
-        // 全屏中：只排队，不建窗、不显示、不抢焦点。
-        state
-            .deferred
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .extend(cards);
+        // 全屏中：只排队，不建窗、不显示、不抢焦点；新 daily 摘要卡同样顶掉队列里的旧 daily 卡。
+        let mut deferred = state.deferred.lock().unwrap_or_else(|e| e.into_inner());
+        if cards.iter().any(|c| c.kind == "daily") {
+            deferred.retain(|c| c.kind != "daily");
+        }
+        deferred.extend(cards);
+        drop(deferred);
         drop(state);
         spawn_defer_monitor(app);
         return Ok(());
@@ -608,6 +654,7 @@ pub fn close_reminder_card(app: AppHandle, window: WebviewWindow) -> Result<(), 
         let mut slots = state.slots.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(slot) = slots.get_mut(idx) {
             slot.key = None;
+            slot.card_kind = None;
             slot.pending = None;
             slot.height = DEFAULT_HEIGHT;
             slot.order = 0;
@@ -616,6 +663,7 @@ pub fn close_reminder_card(app: AppHandle, window: WebviewWindow) -> Result<(), 
             if !overflow.is_empty() {
                 let card = overflow.remove(0);
                 slot.key = Some(card.key.clone());
+                slot.card_kind = Some(card.kind.clone());
                 // 补位卡也是「刚到」，取新序号保证排到末尾
                 slot.order = state.order_gen.fetch_add(1, Ordering::SeqCst);
                 slot.height = DEFAULT_HEIGHT;

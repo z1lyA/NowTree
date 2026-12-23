@@ -12,6 +12,7 @@ import { NAV_ICONS, type NavIconKey } from "./components/navIcons";
 import EucalyptusTree from "./components/EucalyptusTree";
 import HistoryModal from "./components/HistoryModal";
 import TrashDrop from "./components/TrashDrop";
+import NextDrop from "./components/NextDrop";
 import FocusDrop from "./components/FocusDrop";
 import ShortcutsModal from "./components/ShortcutsModal";
 import ThemeModal from "./components/ThemeModal";
@@ -29,11 +30,10 @@ import { useWeeklyReview } from "./hooks/useWeeklyReview";
 import { useDailyDigest } from "./hooks/useDailyDigest";
 import { resetStaleReminderMarksOnce } from "./utils/reminderMarks";
 import { isHabitDueToday, isHabitTx } from "./services/habitService";
-import { dayKeyOf, mergeRows } from "./services/statsService";
+import { mergeRows } from "./services/statsService";
 import {
   formatTreeTooltip,
   hasHabitCompletedOnDay,
-  monthKeyOf,
   summarizeMonthTree,
 } from "./services/treeService";
 import { saveFocusIds } from "./utils/focusList";
@@ -42,7 +42,7 @@ import type { AvailableUpdate } from "./services/updateCheck";
 import {
   useReminderScan,
   useReminderScheduler,
-  useDeadlineNormalize,
+  useDayRollover,
   useToastSubscription,
 } from "./hooks/useLifecycle";
 
@@ -93,30 +93,24 @@ export default function App() {
   const loadInbox = useTxStore((s) => s.loadInbox);
   const loadHistory = useTxStore((s) => s.loadHistory);
   const checkReminders = useTxStore((s) => s.checkReminders);
-  const normalizeDeadlines = useTxStore((s) => s.normalizeDeadlines);
+  const rolloverDay = useTxStore((s) => s.rolloverDay);
+  const todayKey = useTxStore((s) => s.todayKey);
   const inbox = useTxStore((s) => s.inbox);
   const active = useTxStore((s) => s.active);
   const history = useTxStore((s) => s.history);
   const treePulseKey = useTxStore((s) => s.treePulseKey);
   const treeAmbientPulseKey = useTxStore((s) => s.treeAmbientPulseKey);
 
-  // 1.5.0：侧栏月度尤加利树数据（跨月/跨日惰性重算，无定时器）
+  // 1.5.0：侧栏月度尤加利树数据（以全局 todayKey 驱动，跨零点 / 跨月自动重算，无常驻轮询）
   const treeRows = useMemo(() => mergeRows(history, active, inbox), [history, active, inbox]);
-  const treeNow = new Date();
-  const currentMonthKey = monthKeyOf(treeNow);
-  const currentDay = treeNow.getDate();
-  const currentDayKey = dayKeyOf(treeNow);
+  const currentMonthKey = todayKey.slice(0, 7);
   const monthlyTree = useMemo(() => {
-    const d = new Date(
-      Number(currentMonthKey.slice(0, 4)),
-      Number(currentMonthKey.slice(5, 7)) - 1,
-      currentDay,
-    );
+    const d = new Date(`${todayKey}T12:00:00`);
     return summarizeMonthTree(treeRows, currentMonthKey, d);
-  }, [treeRows, currentMonthKey, currentDay]);
+  }, [treeRows, currentMonthKey, todayKey]);
   const hasHabitToday = useMemo(
-    () => hasHabitCompletedOnDay(treeRows, currentDayKey),
-    [treeRows, currentDayKey],
+    () => hasHabitCompletedOnDay(treeRows, todayKey),
+    [treeRows, todayKey],
   );
   const treeTooltip = formatTreeTooltip(monthlyTree, hasHabitToday);
 
@@ -128,7 +122,7 @@ export default function App() {
     let habits = 0;
     for (const t of active) {
       if (isHabitTx(t)) habits++;
-      if (isHabitDueToday(t) && ((t.category === "next_action" && t.parent_id === null) || t.show_in_next)) {
+      if (isHabitDueToday(t, todayKey) && ((t.category === "next_action" && t.parent_id === null) || t.show_in_next)) {
         next++;
       }
       if (t.parent_id !== null) continue;
@@ -137,15 +131,15 @@ export default function App() {
       else if (t.category === "someday") someday++;
     }
     return { inbox: inbox.length, next, project, waiting, someday, habits, stats: 0 };
-  }, [inbox.length, active]);
+  }, [inbox.length, active, todayKey]);
 
-  // 0.1.19：toast / 主题 / 提醒扫描 / deadline 归一 抽离为独立 hook，降低 App 体积。
+  // 0.1.19：toast / 主题 / 提醒扫描 / 跨零点自动更新 抽离为独立 hook，降低 App 体积。
   const { toast, toastAction, showToast } = useToast();
   const { theme, chooseTheme } = useTheme();
   useReminderScan(checkReminders);
   // 1.1.5：精确到点的提醒调度（Rust 定时 + 前端兜底），不再等 30 秒轮询。
   useReminderScheduler(checkReminders, active);
-  useDeadlineNormalize(normalizeDeadlines);
+  useDayRollover(rolloverDay);
   useToastSubscription(showToast);
   // 1.1.5：Inbox 每周回顾 + 每日摘要卡（两者都走右下角自定义提醒窗口）
   useWeeklyReview(inbox.length);
@@ -421,7 +415,7 @@ export default function App() {
 
         {/* 左下角：版本 + 更多菜单（历史 / 主题 / 设置 / 更新） */}
         <div className="sidebar-foot">
-          <span className="num">v1.4.0</span>
+          <span className="num">v1.5.0</span>
           <div className="side-drop">
             <button
               ref={menuBtnRef}
@@ -522,7 +516,7 @@ export default function App() {
             <span>检查更新</span>
           </button>
           <div className="side-menu-sep" />
-          <div className="side-menu-version">v1.4.0 · 本地 SQLite</div>
+          <div className="side-menu-version">v1.5.0 · 本地 SQLite</div>
           <div className="side-menu-motto">种一棵树最好的时间是十年前，其次是现在</div>
         </div>
       )}
@@ -650,9 +644,10 @@ export default function App() {
           onClose={() => setUpdateFound(null)}
         />
       )}
-      {/* 1.1.3 / 1.3.0：底部居中对称投递口（仅拖拽中显形，最小启动窗口打开时双圆对称） */}
+      {/* 1.1.3 / 1.3.0 / 1.5.0：底部居中对称投递口（仅拖拽中显形，按需展示「加入 Next」与「最小启动」） */}
       <div className="drop-dock">
         <TrashDrop />
+        <NextDrop />
         <FocusDrop focusOpen={focusOpen} />
       </div>
       {toast && (

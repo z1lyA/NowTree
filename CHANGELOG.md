@@ -4,6 +4,53 @@
 
 ---
 
+## 1.5.0（2026-12-23）
+
+本次为 **种树（月度尤加利树与林子）与日常体验精修**：左侧栏底部常驻一棵随完成自然生长的月度尤加利树，`Stats` 底部新增紧凑单行「林子」并重排为竖排今日时段（默认小窗免滚动一屏看全）；同时补齐跨零点自动更新、习惯周期累计与近 7 天补勾、拖拽「加入 Next」悬浮图标、新时段摘要卡自动顶替旧卡，以及主窗口启动定位优化。
+
+### 新功能
+- **侧栏月度尤加利树（`src/components/EucalyptusTree.tsx`、`src/services/treeService.ts`）**：
+  - 零边框、零常驻文字、零数据库迁移，仅在悬停 `title` 提示 `YYYY-MM · N 天 · M 件`（今日有习惯打卡时补 `· 今日习惯 ✓`）。
+  - 双驱动生长（详见 `ADR-0002`）：树高由当月活跃天数按 `FULLD = 24` 驱动并受日历进度 `cap`（月初保底 `0.06`）封顶；叶密度由完成件数按 `FULLI = 100` 驱动且严格挂载在已伸出茎顶与分枝节点上；树高 ≥ `0.65` 显现暖金小果簇；超过 `100` 件后持续抽出外围细嫩副枝并在根影旁落下最多 5 颗金果。
+  - 零惩罚与习惯分工：不做枯萎/落叶/扣分；习惯不推进树体，仅在今日完成至少 1 次习惯时于树冠右上角点亮极简暖日剪影氛围层。
+  - 即时微动效：完成一次性任务触发约 `460ms` 轻微弹性摇曳（满叶后仍反馈）；今日首次完成习惯时暖日 `300ms` 淡入，再打卡轻脉冲；撤销不触发正向动效，自动尊重 `prefers-reduced-motion: reduce`。
+  - 统计口径排除习惯打卡与存在未删子任务的父 Project 行（防完结双计），进行中项目的已完成子任务立即计入；配色全部走深/浅主题 CSS 变量。
+- **Stats「林子」卡片与点击跳转联动（`src/components/stats/ForestCard.tsx`）**：
+  - 在 `Stats` 底部新增紧凑单行横向「林子」卡片（高度约 `108px`），按 `YYYY-MM` 倒序展示所有有完成记录的月份（含当月），复用 `96×72` 尤加利缩略树，下方仅显示 `YYYY-MM` 标签。
+  - 往月按 `cap = 1` 渲染且隐藏暖日氛围层；不受 `Stats` 顶栏「包含习惯」开关影响，与侧栏口径完全一致。
+  - 点击侧栏底部月度树直达 `Stats` 并平滑滚动到「林子」卡片；通过导航或快捷键 `7` 打开 `Stats` 时停留在顶部。
+- **习惯周期累计与近 7 天补勾（`src/services/habitService.ts`、`src/components/HabitDetailModal.tsx`）**：
+  - 取消严苛「漏一天清零」连击，改为按周期达标累计（零惩罚、漏掉周期不归零）：`daily` 按去重完成天数计（`天`），周型按达标自然周数计（`周`），月型按达标自然月数计（`月`）。
+  - 习惯详情弹窗新增「近 7 天」可点击日期条，一键补勾往日/今日或取消打卡（零数据库迁移；补勾往日写历史不触发今日暖日，补勾/取消今日同步推进或回退 `next_due_date` 与暖日微动效）。
+- **跨零点自动更新（`src/hooks/useLifecycle.ts`、`src/store/useTxStore.ts`）**：
+  - 新增全局响应式 `todayKey` 与 `useDayRollover`：精确定时到次日 `00:00:00.05`，并监听窗口 `focus` / `visibilitychange` 应对电脑休眠过夜。
+  - 跨天后自动更新侧栏树与暖日、`Stats` 今日格与林子、`Habits` 进度、`Next` 习惯显隐与角标，以及最小启动悬浮窗，并自动触发 `normalizeDeadlines` 与 `autoPromoteWaiting`。
+- **拖拽「加入 Next」纯图标悬浮球（`src/components/NextDrop.tsx`）**：
+  - 长按拖动 `Waiting` / `Someday` 或 Project 子任务时，底部投递区新增纯右箭头圆形悬浮球（仅做加入，不做移除；已在 Next 时提示「已在 Next 中」）。
+
+### 优化
+- **Stats 顶排重组与留白收紧（`src/components/StatsView.tsx`、`src/components/stats/HourStrip.tsx`、`src/styles/index.css`）**：
+  - 「今日时段」改为竖排时间轴（左标 `休 / 6 / 13 / 18` 刻度，等高置于「完成热力」右侧），并轻度收紧卡片内边距与行距，使默认小窗免滚动一屏看全（年视图 `6×2` 迷你月完整保留）。
+- **拖拽到悬浮按钮区暂停列表滚动（`src/hooks/dragUtils.ts`、`src/hooks/useListDrag.ts`、`src/components/NextView.tsx`）**：
+  - 新增 `isInDropDockZone`（紧邻 `.drop-dock` 外扩 `16/12px` 小缓冲），拖入底部悬浮按钮区时暂停列表自动滚动，离开后立即恢复。
+- **新时段摘要卡自动清理旧摘要卡（`src-tauri/src/reminder.rs`）**：
+  - 新投递 `kind == "daily"`（早/午/晚及 0 点「晚安」`rest` 卡）时自动释放并隐藏旧的 `daily` 摘要卡（槽位可复用时原地无缝刷新），同时清理 `overflow` 与全屏 `deferred` 队列中的过期摘要卡；普通单条事务提醒与每周回顾不受影响。
+- **默认小窗尺寸与无闪现启动定位（`src-tauri/tauri.conf.json`、`src-tauri/src/lib.rs`）**：
+  - 主窗口默认尺寸由 `1120 × 800` 调整为 `1120 × 760`；默认 `visible: false`，在 `setup()` 中按当前/主显示器工作区（排除任务栏）垂直居中、水平约 `44%` 定位后再显示，消除先在默认位置闪现再跳动的现象。
+
+### 工程
+- 领域与文档：新增 `docs/adr/0002-dual-driver-tree-growth.md`、更新 `GLOSSARY.md`。
+- 前端：`src/services/treeService.ts`、`src/services/treeService.test.ts`、`src/components/{EucalyptusTree,NextDrop}.tsx`、`src/components/stats/{ForestCard,HourStrip}.tsx`、`src/components/{StatsView,GenericListView,ProjectListView,HabitsView,HabitDetailModal,NextView}.tsx`、`src/focus/FocusApp.tsx`、`src/hooks/{dragUtils,useLifecycle,useListDrag}.ts`、`src/services/{habitService,habitService.test}.ts`、`src/store/{useTxStore,useTxStore.test}.ts`、`src/App.tsx`、`src/styles/index.css`。
+- Rust：`src-tauri/src/reminder.rs`、`src-tauri/src/lib.rs`、`src-tauri/tauri.conf.json`。
+- 版本号同步更新至 `1.5.0`（`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src/App.tsx`、`src-tauri/Cargo.lock`）。
+- 测试：前端 `vitest` 16 个文件 197 项全绿；`tsc --noEmit`、`npm run build`、`cargo build --manifest-path src-tauri/Cargo.toml` 全部通过。
+
+### 已知限制
+- 若系统开启 `125%` 等高分屏缩放，默认小窗逻辑高度不足时 `Stats` 仍通过 `.stats-scroll` 平滑滚动兜底。
+- 习惯近 7 天补勾不触发往日暖日回溯，暖日仅反映本地「今日」习惯打卡状态。
+
+---
+
 ## 1.4.0（2026-12-16）
 
 本次为 **Stats 统计视图**：新增侧栏第 7 项 `Stats`（快捷键 `7`），包含今日时段热力、月/年热力日历、灵感转化与清理情况四块，并顺带修复最小启动窗口不随主题切换的问题。

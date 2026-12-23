@@ -15,6 +15,9 @@ describe("useTxStore 物理删除、快照撤销、归档与 Project 联动（1.
       error: null,
       dragActive: false,
       dragOnTrash: false,
+      dragOnFocus: false,
+      dragShowNext: false,
+      dragOnNext: false,
     });
   });
 
@@ -311,5 +314,81 @@ describe("useTxStore 物理删除、快照撤销、归档与 Project 联动（1.
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe("rolloverDay 跨零点自动更新（1.5.0）", () => {
+  beforeEach(() => {
+    useTxStore.setState({
+      inbox: [],
+      active: [],
+      history: [],
+      todayKey: "2026-12-22",
+    });
+  });
+
+  it("跨天后更新 todayKey 并返回 true；同日再次调用直接短路返回 false", async () => {
+    const loadActiveSpy = vi.spyOn(useTxStore.getState(), "loadActive");
+    const changed = await useTxStore.getState().rolloverDay();
+    expect(changed).toBe(true);
+    expect(useTxStore.getState().todayKey).not.toBe("2026-12-22");
+    expect(loadActiveSpy).toHaveBeenCalledTimes(1);
+
+    const again = await useTxStore.getState().rolloverDay();
+    expect(again).toBe(false);
+    expect(loadActiveSpy).toHaveBeenCalledTimes(1);
+    loadActiveSpy.mockRestore();
+  });
+});
+
+describe("toggleHabitDay 近 7 天补勾与取消（1.5.0）", () => {
+  beforeEach(() => {
+    useTxStore.setState({
+      inbox: [],
+      active: [],
+      history: [],
+      todayKey: "2026-12-23",
+      treePulseKey: 0,
+      treeAmbientPulseKey: 0,
+    });
+  });
+
+  it("补勾往日写历史且不触发今日暖日脉冲，取消会删除记录", async () => {
+    await useTxStore.getState().createTx({
+      title: "记账",
+      category: "next_action",
+      repeat_rule: "daily",
+      next_due_date: "2026-12-23",
+    });
+    const habit = useTxStore.getState().active.find((t) => t.title === "记账")!;
+
+    const added = await useTxStore.getState().toggleHabitDay(habit.id, "2026-12-21");
+    expect(added).toBe("added");
+    expect(useTxStore.getState().history.some((r) => r.parent_id === habit.id)).toBe(true);
+    expect(useTxStore.getState().treeAmbientPulseKey).toBe(0);
+    expect(useTxStore.getState().treePulseKey).toBe(0);
+
+    const removed = await useTxStore.getState().toggleHabitDay(habit.id, "2026-12-21");
+    expect(removed).toBe("removed");
+    expect(useTxStore.getState().history.some((r) => r.parent_id === habit.id)).toBe(false);
+  });
+
+  it("补勾今日触发暖日脉冲并推进 next_due_date，取消今日会回退到期日", async () => {
+    await useTxStore.getState().createTx({
+      title: "早起",
+      category: "next_action",
+      repeat_rule: "daily",
+      next_due_date: "2026-12-23",
+    });
+    const habit = useTxStore.getState().active.find((t) => t.title === "早起")!;
+
+    const added = await useTxStore.getState().toggleHabitDay(habit.id, "2026-12-23");
+    expect(added).toBe("added");
+    expect(useTxStore.getState().treeAmbientPulseKey).toBe(1);
+    expect(useTxStore.getState().active.find((t) => t.id === habit.id)?.next_due_date).toBe("2026-12-24");
+
+    const removed = await useTxStore.getState().toggleHabitDay(habit.id, "2026-12-23");
+    expect(removed).toBe("removed");
+    expect(useTxStore.getState().active.find((t) => t.id === habit.id)?.next_due_date).toBe("2026-12-23");
   });
 });

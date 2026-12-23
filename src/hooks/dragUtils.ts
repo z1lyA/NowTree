@@ -126,3 +126,13 @@ export function exitDragVisuals() {
 export function isBeyondThreshold(dx: number, dy: number): boolean {
   return Math.abs(dx) > DRAG_THRESHOLD || Math.abs(dy) > DRAG_THRESHOLD;
 }
+
+// 1.5.0：光标进入底部悬浮投递区（.drop-dock 及其紧邻小缓冲）时暂停列表自动滚动，
+// 避免拖向垃圾桶 / 加入 Next / 最小启动按钮时背景列表仍在滚动造成割裂感。
+export function isInDropDockZone(x: number, y: number, padX = 16, padY = 12): boolean {
+  const dock = document.querySelector(".drop-dock");
+  if (!dock) return false;
+  const r = dock.getBoundingClientRect();
+  if (r.width === 0 || r.height === 0) return false;
+  return x >= r.left - padX && x <= r.right + padX && y >= r.top - padY && y <= r.bottom + padY;
+}

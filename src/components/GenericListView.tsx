@@ -39,7 +39,7 @@ import { showToast } from "../toast";
 import { useNoteExpand } from "../hooks/useNoteExpand";
 import { useSelection } from "../hooks/useSelection";
 import { useListActions } from "../hooks/useListActions";
-import { buildCategoryPatch, canShowInNext, mergeSnapshotsForRestore } from "../services/transactionService";
+import { buildCategoryPatch, canShowInNext, mergeSnapshotsForRestore, nextTogglePatch } from "../services/transactionService";
 import ListToolbar from "./ListToolbar";
 import NextToggleButton from "./NextToggleButton";
 
@@ -224,6 +224,20 @@ export default function GenericListView({ mode }: GenericListViewProps) {
     [handleSingleDelete],
   );
 
+  // 1.5.0：拖到底部「加入 Next」悬浮图标：仅加入，不做移除
+  const handleShowInNext = useCallback(
+    (id: number) => {
+      const tx = useTxStore.getState().active.find((x) => x.id === id);
+      if (!tx) return;
+      if (tx.show_in_next) {
+        showToast("已在 Next 中");
+        return;
+      }
+      void updateTx(id, nextTogglePatch(true)).then(() => showToast("已加入 Next"));
+    },
+    [updateTx],
+  );
+
   const titleText = inboxMode ? "Inbox" : CATEGORY_LABELS[mode as Category];
   const hint = inboxMode
     ? "把脑子里冒出来的事先丢进来，稍后再整理成正式事务；点右下角 ＋ 直接记录。"
@@ -321,6 +335,7 @@ export default function GenericListView({ mode }: GenericListViewProps) {
                       disabled: t.status === "completed",
                       onDisabledPress: () => showToast("已完成事务无法拖拽"),
                       onTrash: handleTrash,
+                      ...(t.category && canShowInNext(t.category) ? { onNext: handleShowInNext } : {}),
                     };
                 startDrag(e, t.id, ordered.map((x) => x.id), reorder, opts);
               }}

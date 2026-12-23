@@ -1465,6 +1465,43 @@ body.dragging-active .dropdown-menu {
   color: var(--accent);
   border-color: var(--accent-ring);
 }
+.habit-recent-days {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+}
+.habit-recent-btn {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-family: inherit;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.habit-recent-btn:hover {
+  border-color: var(--accent-ring);
+  color: var(--text);
+}
+.habit-recent-btn.done {
+  background: var(--accent-soft);
+  border-color: var(--accent-ring);
+  color: var(--accent);
+  font-weight: 600;
+}
+.habit-recent-btn.skipped {
+  border-style: dashed;
+  color: var(--text-faint);
+}
+.habit-recent-btn.today {
+  box-shadow: inset 0 0 0 1px var(--border);
+}
 .habit-detail-actions {
   display: flex;
   align-items: center;

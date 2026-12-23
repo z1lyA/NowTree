@@ -1,14 +1,14 @@
-// 1.3.0：习惯详情弹窗（进度 + 连续达标 + 近期记录 + 跳过/编辑/删除）。
+// 1.3.0 / 1.5.0：习惯详情弹窗（进度 + 累计完成量 + 近 7 天可点击补勾/取消 + 跳过/编辑/删除）。
 import Modal from "./common/Modal";
 import { TIME_SLOT_LABELS, type Transaction } from "../types/transaction";
 import {
   computeHabitProgress,
-  fmtLocalDate,
   formatRepeatLabel,
   habitCompletionDates,
   isHabitDueToday,
   parseRepeatRule,
   parseSkips,
+  recentDaysForHabit,
 } from "../services/habitService";
 import { useTxStore } from "../store/useTxStore";
 import { showToast } from "../toast";
@@ -26,10 +26,11 @@ export default function HabitDetailModal({
   onClose,
   onEdit,
 }: HabitDetailModalProps) {
-  const { skipHabit, deleteTx, restoreSnapshots } = useTxStore();
+  const { skipHabit, toggleHabitDay, deleteTx, restoreSnapshots, todayKey } = useTxStore();
   const rule = parseRepeatRule(habit.repeat_rule);
-  const progress = computeHabitProgress(habit, history);
-  const today = fmtLocalDate(new Date());
+  const progress = computeHabitProgress(habit, history, new Date(`${todayKey}T12:00:00`));
+  const recentDays = recentDaysForHabit(habit, history, todayKey, 7);
+  const today = todayKey;
   const dueToday = isHabitDueToday(habit, today);
   const doneToday = habitCompletionDates(habit, history).includes(today);
   const skippedToday = parseSkips(habit.repeat_skips).includes(today);
@@ -62,6 +63,12 @@ export default function HabitDetailModal({
     onClose();
   }
 
+  async function handleToggleDay(dayKey: string) {
+    const res = await toggleHabitDay(habit.id, dayKey);
+    if (res === "added") showToast(`已补勾 ${dayKey.slice(5)}`);
+    else if (res === "removed") showToast(`已取消 ${dayKey.slice(5)} 打卡`);
+  }
+
   return (
     <Modal
       title={habit.title}
@@ -70,7 +77,7 @@ export default function HabitDetailModal({
       closeOnMask
       titleExtra={
         <span className="habit-streak-badge">
-          {progress.streak} {progress.unit}
+          累计 {progress.total} {progress.unit}
         </span>
       }
     >
@@ -97,18 +104,33 @@ export default function HabitDetailModal({
         )}
       </div>
 
-      {progress.recentLogs.length > 0 && (
-        <div className="habit-logs-row">
-          <span className="habit-logs-label">最近完成：</span>
-          <div className="habit-logs">
-            {progress.recentLogs.slice(0, 4).map((log, i) => (
-              <span key={`${log.date}-${log.kind}-${i}`} className={`habit-log-chip ${log.kind}`}>
-                {log.date.slice(5)} {log.kind === "done" ? "完成" : "跳过"}
-              </span>
-            ))}
-          </div>
+      <div className="habit-logs-row">
+        <span className="habit-logs-label">近 7 天</span>
+        <div className="habit-recent-days" role="group" aria-label="近 7 天打卡记录">
+          {recentDays.map((day) => {
+            const stateText = day.done ? "已完成，点击取消" : day.skipped ? "已跳过，点击补勾" : "未完成，点击补勾";
+            const label = `${day.date.slice(5)}${day.isToday ? "（今天）" : ""} · ${stateText}`;
+            return (
+              <button
+                key={day.date}
+                type="button"
+                className={
+                  "habit-recent-btn num" +
+                  (day.done ? " done" : "") +
+                  (!day.done && day.skipped ? " skipped" : "") +
+                  (day.isToday ? " today" : "")
+                }
+                title={label}
+                aria-label={label}
+                aria-pressed={day.done}
+                onClick={() => void handleToggleDay(day.date)}
+              >
+                {day.dayLabel}
+              </button>
+            );
+          })}
         </div>
-      )}
+      </div>
 
       <div className="habit-detail-actions">
         <button type="button" className="btn-danger-ghost" onClick={() => void handleDelete()}>

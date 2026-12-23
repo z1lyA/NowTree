@@ -75,6 +75,37 @@ export function useDeadlineNormalize(normalize: () => void) {
   }, [normalize]);
 }
 
+// 1.5.0：跨零点自动更新（精确排到次日 00:00:00.05，并监听窗口聚焦/可见性变化以应对休眠唤醒）。
+// 触发后由 rolloverDay 更新全局 todayKey 并重拉数据（含 deadline 归一与 Waiting 自动进 Next）。
+export function useDayRollover(rolloverDay: () => Promise<boolean>) {
+  useEffect(() => {
+    let timeoutId: number;
+    const scheduleNextMidnight = () => {
+      const now = new Date();
+      const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 50);
+      const ms = Math.max(50, next.getTime() - now.getTime());
+      timeoutId = window.setTimeout(() => {
+        void rolloverDay();
+        scheduleNextMidnight();
+      }, ms);
+    };
+    const checkNow = () => {
+      void rolloverDay();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") checkNow();
+    };
+    scheduleNextMidnight();
+    window.addEventListener("focus", checkNow);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearTimeout(timeoutId);
+      window.removeEventListener("focus", checkNow);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [rolloverDay]);
+}
+
 // 订阅全局 toast 事件；showToast 需透传 action（如撤销按钮）到本地渲染。
 export function useToastSubscription(
   showToast: (m: string, action?: ToastAction) => void,

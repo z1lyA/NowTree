@@ -9,6 +9,7 @@ import {
   computeNextDueAfterComplete,
   computeNextDueAfterSkip,
   fmtLocalDate,
+  habitCompletionRowsOnDay,
   isHabitTx,
   parseRepeatRule,
   parseSkips,
@@ -57,6 +58,8 @@ interface TxStore {
   toggleComplete: (id: number) => Promise<void>;
   // 1.3.0：日历型习惯跳过本次（带 5 秒撤销）。
   skipHabit: (id: number) => Promise<void>;
+  // 1.5.0：近 7 天习惯补勾 / 取消（零数据库迁移，仅增删历史打卡行，必要时同步今日 next_due_date）。
+  toggleHabitDay: (habitId: number, dayKey: string) => Promise<"added" | "removed" | "noop">;
   // 1.1.11：物理删除（连带整棵子树），返回被删快照列表供 5 秒撤销条重插。
   deleteTx: (id: number) => Promise<Transaction[]>;
   // 1.1.11：撤销物理删除——将快照按原 id 重新插回 SQLite 并刷新列表。
@@ -76,11 +79,22 @@ interface TxStore {
   reorder: (ids: number[]) => Promise<void>;
   // 1.3.0：Next 视图专用排序（写 next_order_index，不覆盖 Project 子任务 order_index）
   reorderNext: (ids: number[]) => Promise<void>;
-  // 1.1.3：拖拽中 UI 态（TrashDrop / FocusDrop 显隐与高亮），由拖拽钩子写入。
+  // 1.1.3 / 1.5.0：拖拽中 UI 态（TrashDrop / NextDrop / FocusDrop 显隐与高亮），由拖拽钩子写入。
   dragActive: boolean;
   dragOnTrash: boolean;
   dragOnFocus: boolean;
-  setDragUI: (patch: { active?: boolean; onTrash?: boolean; onFocus?: boolean }) => void;
+  dragShowNext: boolean;
+  dragOnNext: boolean;
+  setDragUI: (patch: {
+    active?: boolean;
+    onTrash?: boolean;
+    onFocus?: boolean;
+    showNext?: boolean;
+    onNext?: boolean;
+  }) => void;
+  // 1.5.0：全局当前本地日期键 YYYY-MM-DD（跨零点 / 休眠唤醒后由 useDayRollover 自动刷新）。
+  todayKey: string;
+  rolloverDay: () => Promise<boolean>;
   normalizeDeadlines: () => Promise<void>;
   autoPromoteWaiting: () => Promise<void>;
   checkReminders: () => Promise<void>;
@@ -97,6 +111,9 @@ export const useTxStore = create<TxStore>((set, get) => ({
   dragActive: false,
   dragOnTrash: false,
   dragOnFocus: false,
+  dragShowNext: false,
+  dragOnNext: false,
+  todayKey: fmtLocalDate(new Date()),
 
   loadInbox: async () => {
     set({ loading: true, error: null });
@@ -409,6 +426,85 @@ export const useTxStore = create<TxStore>((set, get) => ({
     });
   },
 
+  // 1.5.0：习惯近 7 天一键补勾 / 取消打卡（写历史记录不影响月度尤加利树，仅今日补勾会触发暖日微动效）
+  toggleHabitDay: async (habitId, dayKey) => {
+    const habit = get().active.find((x) => x.id === habitId);
+    if (!habit || !isHabitTx(habit)) return "noop";
+    const rule = parseRepeatRule(habit.repeat_rule)!;
+    const todayKey = get().todayKey;
+    const matches = habitCompletionRowsOnDay(habitId, get().history, dayKey).filter(
+      (r) => r.id !== habitId,
+    );
+
+    if (matches.length > 0) {
+      await Promise.all(matches.map((r) => transactionRepo.hardDelete(r.id)));
+      const removedIds = new Set(matches.map((r) => r.id));
+      let updatedHabit: Transaction | null = null;
+      if (dayKey === todayKey && habit.next_due_date && habit.next_due_date > todayKey) {
+        updatedHabit = await transactionRepo.update(habit.id, { next_due_date: todayKey });
+      }
+      set((s) => ({
+        history: s.history.filter((r) => !removedIds.has(r.id)),
+        active: updatedHabit
+          ? s.active.map((x) => (x.id === habit.id ? updatedHabit : x))
+          : s.active,
+      }));
+      return "removed";
+    }
+
+    const completedAt =
+      dayKey === todayKey ? nowISO() : new Date(`${dayKey}T12:00:00`).toISOString();
+    const logRow = await transactionRepo.create({
+      title: habit.title,
+      note: habit.note,
+      category: "next_action",
+      status: "completed",
+      parent_id: habit.id,
+      time_slot: rule.defaultSlot,
+      repeat_rule: habit.repeat_rule,
+      completed_time: completedAt,
+      archived_at: completedAt,
+    });
+    const nextHistory = [logRow, ...get().history];
+    const skips = parseSkips(habit.repeat_skips);
+    const skipChanged = skips.includes(dayKey);
+    const nextSkips = skipChanged
+      ? serializeSkips(skips.filter((d) => d !== dayKey))
+      : habit.repeat_skips;
+
+    let updatedHabit: Transaction | null = null;
+    if (dayKey === todayKey) {
+      const nextDue = computeNextDueAfterComplete(
+        habit,
+        nextHistory,
+        new Date(`${todayKey}T12:00:00`),
+      );
+      updatedHabit = await transactionRepo.update(habit.id, {
+        next_due_date: nextDue,
+        time_slot: rule.defaultSlot,
+        ...(skipChanged
+          ? nextSkips
+            ? { repeat_skips: nextSkips }
+            : { clear_repeat_skips: true }
+          : {}),
+      });
+    } else if (skipChanged) {
+      updatedHabit = await transactionRepo.update(
+        habit.id,
+        nextSkips ? { repeat_skips: nextSkips } : { clear_repeat_skips: true },
+      );
+    }
+
+    set((s) => ({
+      history: nextHistory,
+      active: updatedHabit
+        ? s.active.map((x) => (x.id === habit.id ? updatedHabit : x))
+        : s.active,
+      ...(dayKey === todayKey ? { treeAmbientPulseKey: s.treeAmbientPulseKey + 1 } : {}),
+    }));
+    return "added";
+  },
+
   // 1.1.11：物理删除（连带整棵子树），返回删除前的快照列表供 5 秒撤销条重插。
   deleteTx: async (id) => {
     try {
@@ -535,7 +631,18 @@ export const useTxStore = create<TxStore>((set, get) => ({
       dragActive: patch.active ?? s.dragActive,
       dragOnTrash: patch.onTrash ?? s.dragOnTrash,
       dragOnFocus: patch.onFocus ?? s.dragOnFocus,
+      dragShowNext: patch.showNext ?? s.dragShowNext,
+      dragOnNext: patch.onNext ?? s.dragOnNext,
     })),
+
+  rolloverDay: async () => {
+    const nextKey = fmtLocalDate(new Date());
+    if (nextKey === get().todayKey) return false;
+    set({ todayKey: nextKey });
+    // 跨天时重新拉取三路数据（loadActive 内部会顺带执行 normalizeDeadlines → autoPromoteWaiting）
+    await Promise.all([get().loadActive(), get().loadInbox(), get().loadHistory()]);
+    return true;
+  },
 
   normalizeDeadlines: async () => {
     const today = new Date();

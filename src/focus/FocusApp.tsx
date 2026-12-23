@@ -42,8 +42,19 @@ export default function FocusApp() {
     let unList: (() => void) | undefined;
     let unData: (() => void) | undefined;
     const onLocal = () => void refresh();
+    let midnightTimer: number;
+    const scheduleMidnight = () => {
+      const now = new Date();
+      const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 50);
+      midnightTimer = window.setTimeout(() => {
+        void refresh();
+        scheduleMidnight();
+      }, Math.max(50, next.getTime() - now.getTime()));
+    };
+    scheduleMidnight();
     window.addEventListener("nowtree:focus-list-changed", onLocal);
     window.addEventListener("storage", onLocal);
+    window.addEventListener("focus", onLocal);
 
     (async () => {
       try {
@@ -55,8 +66,10 @@ export default function FocusApp() {
     })();
 
     return () => {
+      window.clearTimeout(midnightTimer);
       window.removeEventListener("nowtree:focus-list-changed", onLocal);
       window.removeEventListener("storage", onLocal);
+      window.removeEventListener("focus", onLocal);
       unList?.();
       unData?.();
     };

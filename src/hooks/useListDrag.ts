@@ -11,6 +11,7 @@ import {
   enterDragVisuals,
   exitDragVisuals,
   isBeyondThreshold,
+  isInDropDockZone,
 } from "./dragUtils";
 import { useTxStore } from "../store/useTxStore";
 import { addToFocusList } from "../utils/focusList";
@@ -41,6 +42,8 @@ export interface DragOpts {
   excludeParentId?: number; // 0.1.19：改父时排除「自己的原父」（不能把子事务拖回它本来所在的父）
   // 1.1.3：拖到垃圾桶悬浮窗（[data-trash]）即删除；优先级高于跨类别/改父/排序，故最早判定。
   onTrash?: (id: number) => void;
+  // 1.5.0：拖到「加入 Next」悬浮球（[data-next-drop]），仅对 Waiting / Someday / Project 子任务开启（只做加入，不做移除）。
+  onNext?: (id: number) => void;
 }
 
 export function useListDrag() {
@@ -173,6 +176,8 @@ export function useListDrag() {
       rafId = requestAnimationFrame(autoScrollTick);
       const ev = lastEv.ev;
       if (!ev) return;
+      // 1.5.0：拖到底部悬浮按钮区（含周边缓冲）时暂停列表自动滚动，保持手感稳定
+      if (isInDropDockZone(ev.clientX, ev.clientY)) return;
       const list = ref.current.scroller;
         if (list) {
           const r = list.getBoundingClientRect();
@@ -212,8 +217,12 @@ export function useListDrag() {
         setDragPos({ x: startX, y: startY });
         rafId = requestAnimationFrame(autoScrollTick);
         enterDragVisuals();
-        // 1.1.3：标记拖拽开始 → 垃圾桶悬浮窗显形
-        useTxStore.getState().setDragUI({ active: true });
+        // 1.1.3 / 1.5.0：标记拖拽开始 → 垃圾桶（与按需的 Next 投递口）悬浮窗显形
+        useTxStore.getState().setDragUI({
+          active: true,
+          showNext: !!opts?.onNext,
+          onNext: false,
+        });
       };
 
       const move = (ev: PointerEvent) => {
@@ -235,7 +244,7 @@ export function useListDrag() {
         if (opts?.onTrash) {
           const trashEl = under?.closest("[data-trash]") as HTMLElement | null;
           if (trashEl) {
-            useTxStore.getState().setDragUI({ onTrash: true, onFocus: false });
+            useTxStore.getState().setDragUI({ onTrash: true, onFocus: false, onNext: false });
             clearHover();
             setOverIdx(null);
             setOverHalf(null);
@@ -245,10 +254,23 @@ export function useListDrag() {
           useTxStore.getState().setDragUI({ onTrash: false });
         }
 
+        // 1.5.0：拖到「加入 Next」悬浮投递口（仅 Waiting / Someday / Project 子任务显示）
+        if (opts?.onNext) {
+          const nextEl = under?.closest("[data-next-drop]") as HTMLElement | null;
+          if (nextEl) {
+            useTxStore.getState().setDragUI({ onNext: true, onFocus: false });
+            clearHover();
+            setOverIdx(null);
+            setOverHalf(null);
+            return;
+          }
+          useTxStore.getState().setDragUI({ onNext: false });
+        }
+
         // 1.3.0：拖到「最小启动」悬浮投递口（仅最小启动窗口打开时渲染）
         const focusEl = under?.closest("[data-focus-drop]") as HTMLElement | null;
         if (focusEl) {
-          useTxStore.getState().setDragUI({ onFocus: true });
+          useTxStore.getState().setDragUI({ onFocus: true, onNext: false });
           clearHover();
           setOverIdx(null);
           setOverHalf(null);
@@ -311,6 +333,17 @@ export function useListDrag() {
               ) as HTMLElement | null;
               if (trashEl) {
                 opts.onTrash(did);
+                cleanup();
+                return;
+              }
+            }
+            // 1.5.0：松手在「加入 Next」投递口 → 仅加入 Next，不做移除
+            if (opts?.onNext) {
+              const nextEl = (document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null)?.closest(
+                "[data-next-drop]",
+              ) as HTMLElement | null;
+              if (nextEl) {
+                opts.onNext(did);
                 cleanup();
                 return;
               }
@@ -411,8 +444,14 @@ export function useListDrag() {
         setOverHalf(null);
         setDragPos(null);
         exitDragVisuals();
-        // 1.1.3：复位拖拽 UI 态 → 垃圾桶与最小启动悬浮窗隐藏
-        useTxStore.getState().setDragUI({ active: false, onTrash: false, onFocus: false });
+        // 1.1.3 / 1.5.0：复位拖拽 UI 态 → 垃圾桶、加入 Next 与最小启动悬浮窗隐藏
+        useTxStore.getState().setDragUI({
+          active: false,
+          onTrash: false,
+          onFocus: false,
+          showNext: false,
+          onNext: false,
+        });
       }
 
       timer = window.setTimeout(begin, LONG_PRESS_MS);

@@ -36,6 +36,7 @@ import {
   collectSubtreeIds,
   collectCompletedProjectArchiveIds,
   mergeSnapshotsForRestore,
+  nextTogglePatch,
 } from "../services/transactionService";
 
 // 各视图共用的常量（CATEGORIES / CAT_MAP）已收敛到 types/transaction.ts（0.1.20）。
@@ -266,6 +267,20 @@ export default function ProjectListView() {
     [requestSingleDelete],
   );
 
+  // 1.5.0：拖到底部「加入 Next」悬浮图标：仅加入，不做移除（仅用于 Project 子任务）
+  const handleShowInNext = useCallback(
+    (id: number) => {
+      const tx = useTxStore.getState().active.find((x) => x.id === id);
+      if (!tx) return;
+      if (tx.show_in_next) {
+        showToast("已在 Next 中");
+        return;
+      }
+      void updateTx(id, nextTogglePatch(true)).then(() => showToast("已加入 Next"));
+    },
+    [updateTx],
+  );
+
   const DeleteButton = ({ t }: { t: Transaction }) => (
     <button
       className="btn-danger"
@@ -491,6 +506,7 @@ export default function ProjectListView() {
                               disabled: c.status === "completed",
                               onDisabledPress: () => showToast("已完成事务无法拖拽"),
                               onTrash: handleTrash,
+                              onNext: handleShowInNext,
                             });
                           },
                           onClick: (e) => {

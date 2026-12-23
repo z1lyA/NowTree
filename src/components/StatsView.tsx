@@ -8,7 +8,6 @@ import {
   cleanupStats,
   completionSummary,
   conversionStats,
-  dayKeyOf,
   earliestDataMonth,
   mergeRows,
 } from "../services/statsService";
@@ -32,9 +31,9 @@ export default function StatsView({ forestScrollKey = 0 }: { forestScrollKey?: n
   const inbox = useTxStore((s) => s.inbox);
   const loadHistory = useTxStore((s) => s.loadHistory);
   const loadInbox = useTxStore((s) => s.loadInbox);
+  const todayKey = useTxStore((s) => s.todayKey);
   const [includeHabits, setIncludeHabits] = useIncludeHabits();
 
-  const todayKey = dayKeyOf(new Date());
   const [mode, setMode] = useState<Mode>("month");
   const [cursor, setCursor] = useState(() => {
     const n = new Date();
@@ -96,21 +95,23 @@ export default function StatsView({ forestScrollKey = 0 }: { forestScrollKey?: n
 
   const rows = useMemo(() => mergeRows(history, active, inbox), [history, active, inbox]);
   const buckets = useMemo(() => bucketByDay(rows, includeHabits), [rows, includeHabits]);
-  // todayKey 作依赖：跨零点后回到本页时，今日格自然换成新的一天
+  // todayKey 作依赖：跨零点后今日格、概况、转化、清理与林子自动切换到新的一天
+  const todayDate = useMemo(() => new Date(`${todayKey}T12:00:00`), [todayKey]);
   const todayRows = useMemo(() => buckets.get(todayKey) ?? [], [buckets, todayKey]);
   const summary = useMemo(
-    () => completionSummary(rows, includeHabits, new Date()),
-    [rows, includeHabits],
+    () => completionSummary(rows, includeHabits, todayDate),
+    [rows, includeHabits, todayDate],
   );
-  const conversion = useMemo(() => conversionStats(rows, new Date()), [rows]);
+  const conversion = useMemo(() => conversionStats(rows, todayDate), [rows, todayDate]);
   const cleanup = useMemo(
-    () => cleanupStats(rows, includeHabits, new Date()),
-    [rows, includeHabits],
+    () => cleanupStats(rows, includeHabits, todayDate),
+    [rows, includeHabits, todayDate],
   );
   // 林子固定排除习惯、往月 cap = 1，不随顶栏「包含习惯」开关变化，与侧栏月度树保持同口径
-  const forestMonths = useMemo(() => {
-    return buildForestMonths(rows, new Date(`${todayKey}T12:00:00`));
-  }, [rows, todayKey]);
+  const forestMonths = useMemo(
+    () => buildForestMonths(rows, todayDate),
+    [rows, todayDate],
+  );
   const hasHabitToday = useMemo(
     () => hasHabitCompletedOnDay(rows, todayKey),
     [rows, todayKey],
@@ -118,9 +119,8 @@ export default function StatsView({ forestScrollKey = 0 }: { forestScrollKey?: n
 
   // 翻页边界：最早到有数据的月份（没有数据则停在本月），最晚到本月（不翻未来）
   const earliest = useMemo(() => earliestDataMonth(buckets), [buckets]);
-  const now = new Date();
-  const curYear = now.getFullYear();
-  const curMonth0 = now.getMonth();
+  const curYear = todayDate.getFullYear();
+  const curMonth0 = todayDate.getMonth();
   const minYear = earliest?.year ?? curYear;
   const minMonth0 = earliest?.month0 ?? curMonth0;
 

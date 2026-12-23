@@ -10,8 +10,9 @@ import HabitDetailModal from "./HabitDetailModal";
 import { showToast } from "../toast";
 
 export default function HabitsView() {
-  const { active, history, loadActive, loadHistory, reorder, deleteTx, restoreSnapshots } =
+  const { active, history, todayKey, loadActive, loadHistory, reorder, deleteTx, restoreSnapshots } =
     useTxStore();
+  const todayDate = useMemo(() => new Date(`${todayKey}T12:00:00`), [todayKey]);
   const [formOpen, setFormOpen] = useState(false);
   const [editingHabit, setEditingHabit] = useState<Transaction | null>(null);
   const [detailHabitId, setDetailHabitId] = useState<number | null>(null);
@@ -96,7 +97,7 @@ export default function HabitsView() {
       ) : (
         <ul className="habit-list">
           {habits.map((h) => {
-            const p = computeHabitProgress(h, history);
+            const p = computeHabitProgress(h, history, todayDate);
             return (
               <li
                 key={h.id}
@@ -150,7 +151,7 @@ export default function HabitsView() {
                     </div>
                   )}
                   <span className="habit-streak-badge">
-                    {p.streak} {p.unit}
+                    累计 {p.total} {p.unit}
                   </span>
                 </div>
               </li>

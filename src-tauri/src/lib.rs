@@ -107,6 +107,26 @@ pub fn run() {
             // 1.1.5：提醒弹窗的暂存队列 / 就绪标记（卡片投递走 reminder.rs）
             app.manage(reminder::ReminderState::default());
 
+            // 1.5.0：tauri.conf.json 默认 visible: false，先按当前/主显示器工作区（排除任务栏）
+            // 定位到垂直居中、水平略偏左（约 44%）后再 show，避免先在系统默认位置闪现再跳动。
+            if let Some(win) = app.get_webview_window("main") {
+                let monitor = win
+                    .current_monitor()
+                    .ok()
+                    .flatten()
+                    .or_else(|| win.primary_monitor().ok().flatten());
+                if let (Some(monitor), Ok(size)) = (monitor, win.outer_size()) {
+                    let work = monitor.work_area();
+                    let avail_w = (work.size.width as i64 - size.width as i64).max(0);
+                    let avail_h = (work.size.height as i64 - size.height as i64).max(0);
+                    let x = work.position.x + ((avail_w as f64) * 0.44) as i32;
+                    let y = work.position.y + (avail_h / 2) as i32;
+                    let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
+                }
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+
             // 0.2.0：托盘图标 + 右键菜单（显示 / 退出）+ 双击恢复。
             // 托盘图标直接复用窗口图标（default_window_icon），无需单独资源文件。
             let show_i =

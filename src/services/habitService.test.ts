@@ -8,6 +8,7 @@ import {
   formatRepeatRule,
   isHabitDueToday,
   parseRepeatRule,
+  recentDaysForHabit,
 } from "./habitService";
 
 function mkHabit(over: Partial<Transaction> = {}): Transaction {
@@ -116,11 +117,44 @@ describe("habitService 惰性进度、隐身与连续达标", () => {
     expect(p.displayMode).toBe("dots");
     // 跳过日不点亮为完成绿点，只点亮实际完成日
     expect(p.dots).toEqual([true, false, false]);
-    expect(p.streak).toBe(1);
+    // 11-30/12-02/12-04 完整达标 1 周；本周仅周一完成、周三跳过、周五未到 → 暂为 1 周
+    expect(p.total).toBe(1);
     expect(p.unit).toBe("周");
   });
 
-  it("次数型与每日跳过今日：每周N次推到明天且不减目标；每日跳过不断连击也不虚增天数", () => {
+  it("周次数型与月次数型：按周期达标累计，中间漏周/漏月不归零", () => {
+    const wcHabit = mkHabit({ repeat_rule: "weekly_count:2" });
+    const wcHistory = [
+      // 第 1 周（11-16..11-22）：达标（2 次）
+      mkDone(20, 1, "2026-11-16"),
+      mkDone(21, 1, "2026-11-19"),
+      // 第 2 周（11-23..11-29）：未达标（1 次）——不归零
+      mkDone(22, 1, "2026-11-24"),
+      // 第 3 周（11-30..12-06）：达标（2 次）
+      mkDone(23, 1, "2026-12-01"),
+      mkDone(24, 1, "2026-12-03"),
+    ];
+    const pw = computeHabitProgress(wcHabit, wcHistory, new Date(2026, 11, 9, 10, 0, 0));
+    expect(pw.total).toBe(2);
+    expect(pw.unit).toBe("周");
+
+    const mcHabit = mkHabit({ repeat_rule: "monthly_count:2" });
+    const mcHistory = [
+      // 9 月达标
+      mkDone(30, 1, "2026-09-02"),
+      mkDone(31, 1, "2026-09-18"),
+      // 10 月未达标（仅 1 次）——不归零
+      mkDone(32, 1, "2026-10-05"),
+      // 11 月达标
+      mkDone(33, 1, "2026-11-03"),
+      mkDone(34, 1, "2026-11-20"),
+    ];
+    const pm = computeHabitProgress(mcHabit, mcHistory, new Date(2026, 11, 9, 10, 0, 0));
+    expect(pm.total).toBe(2);
+    expect(pm.unit).toBe("月");
+  });
+
+  it("次数型与每日累计：漏做或跳过均不归零，daily 按去重天数计且支持近 7 天列表", () => {
     const wc = parseRepeatRule("weekly_count:3")!;
     expect(computeNextDueAfterSkip(wc, new Date(2026, 11, 9, 10, 0, 0))).toBe("2026-12-10");
 
@@ -130,13 +164,30 @@ describe("habitService 惰性进度、隐身与连续达标", () => {
       repeat_skips: JSON.stringify(["2026-12-08"]),
     });
     const history = [
-      mkDone(10, 1, "2026-12-06"),
-      mkDone(11, 1, "2026-12-07"),
-      mkDone(12, 1, "2026-12-09"),
+      mkDone(10, 1, "2026-12-04"),
+      // 故意跳过/漏掉 12-05，累计不归零
+      mkDone(11, 1, "2026-12-06"),
+      mkDone(12, 1, "2026-12-07"),
+      mkDone(13, 1, "2026-12-09"),
+      mkDone(14, 1, "2026-12-09"), // 同日重复不双计天数
     ];
     const p = computeHabitProgress(dailyHabit, history, new Date(2026, 11, 9, 10, 0, 0));
-    expect(p.streak).toBe(3);
+    expect(p.total).toBe(4);
     expect(p.unit).toBe("天");
+
+    const days = recentDaysForHabit(dailyHabit, history, "2026-12-09", 7);
+    expect(days.map((d) => d.date)).toEqual([
+      "2026-12-03",
+      "2026-12-04",
+      "2026-12-05",
+      "2026-12-06",
+      "2026-12-07",
+      "2026-12-08",
+      "2026-12-09",
+    ]);
+    expect(days.map((d) => d.done)).toEqual([false, true, false, true, true, false, true]);
+    expect(days[5].skipped).toBe(true);
+    expect(days[6].isToday).toBe(true);
   });
 
   it("大于 7 次用细条模式", () => {
@@ -146,6 +197,7 @@ describe("habitService 惰性进度、隐身与连续达标", () => {
     expect(p.displayMode).toBe("bar");
     expect(p.target).toBe(20);
     expect(p.done).toBe(2);
+    expect(p.total).toBe(0);
     expect(p.unit).toBe("月");
   });
 

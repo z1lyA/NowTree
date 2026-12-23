@@ -36,6 +36,7 @@ import {
   enterDragVisuals,
   exitDragVisuals,
   isBeyondThreshold,
+  isInDropDockZone,
 } from "../hooks/dragUtils";
 import { mergeSnapshotsForRestore } from "../services/transactionService";
 
@@ -73,7 +74,7 @@ export default function NextView({
   setOpenSlot: (s: TimeSlot | null) => void;
   focusOpen?: boolean;
 }) {
-  const { active, loadActive, updateTx, toggleComplete, skipHabit, deleteTx, reorderNext, restoreSnapshots } = useTxStore();
+  const { active, todayKey, loadActive, updateTx, toggleComplete, skipHabit, deleteTx, reorderNext, restoreSnapshots } = useTxStore();
   const [editing, setEditing] = useState<Transaction | null>(null);
   const [adding, setAdding] = useState(false);
   const { expandedNoteId, setExpandedNoteId, containerRef } = useNoteExpand();
@@ -106,16 +107,16 @@ export default function NextView({
     return () => window.removeEventListener("nowtree:quick-add", h);
   }, []);
 
-  // 全部 Next 事务（含 project 子事务 show_in_next=1），过滤隐身期习惯
+  // 全部 Next 事务（含 project 子事务 show_in_next=1），过滤隐身期习惯（随全局 todayKey 跨零点刷新）
   const items = useMemo(
     () =>
       active.filter(
         (t) =>
-          isHabitDueToday(t) &&
+          isHabitDueToday(t, todayKey) &&
           ((t.category === "next_action" && t.parent_id === null) ||
             t.show_in_next),
       ),
-    [active],
+    [active, todayKey],
   );
   const ordered = useMemo(() => [...items].sort(byNextOrder), [items]);
 
@@ -360,6 +361,8 @@ export default function NextView({
       rafId = requestAnimationFrame(autoScrollTick);
       const ev = lastMove.ev;
       if (!ev) return;
+      // 1.5.0：拖到底部悬浮按钮区（含周边缓冲）时暂停列表自动滚动
+      if (isInDropDockZone(ev.clientX, ev.clientY)) return;
       // 0.2.0 修复：自动滚动的滚动容器取「当前光标下方所在的列表」，而非拖拽起点的固定 scroller。
       //   这样从「未分配时段」(左栏) 拖到右侧已展开的时段时，光标落在右栏列表上，
       //   滚动与落点高亮都作用于右栏，不再「死盯着」左栏不动。
