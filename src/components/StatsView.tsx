@@ -1,5 +1,5 @@
 // 1.4.0：统计视图。聚合全部在前端做（T3）：历史 + 工作视图 + Inbox 三路数据合并后交给 statsService。
-// 页面顺序：今日 24 格 → 月/年热力 → 灵感转化 ｜ 清理。
+// 页面顺序：完成热力 ｜ 竖排今日时段 → 灵感转化 ｜ 清理 → 林子。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTxStore } from "../store/useTxStore";
 import { useIncludeHabits } from "../utils/historyPrefs";
@@ -12,16 +12,21 @@ import {
   earliestDataMonth,
   mergeRows,
 } from "../services/statsService";
+import {
+  buildForestMonths,
+  hasHabitCompletedOnDay,
+} from "../services/treeService";
 import HourStrip from "./stats/HourStrip";
 import MonthGrid from "./stats/MonthGrid";
 import HeatPopover, { inSafeCorridor, type PopoverTarget } from "./stats/HeatPopover";
 import SummaryCard from "./stats/SummaryCard";
 import ConversionCard from "./stats/ConversionCard";
 import CleanupCard from "./stats/CleanupCard";
+import ForestCard from "./stats/ForestCard";
 
 type Mode = "month" | "year";
 
-export default function StatsView() {
+export default function StatsView({ forestScrollKey = 0 }: { forestScrollKey?: number }) {
   const history = useTxStore((s) => s.history);
   const active = useTxStore((s) => s.active);
   const inbox = useTxStore((s) => s.inbox);
@@ -42,6 +47,24 @@ export default function StatsView() {
   const pointerRef = useRef<{ x: number; y: number }>({ x: -1, y: -1 });
   const openTimerRef = useRef<number | null>(null);
   const closeTimerRef = useRef<number | null>(null);
+  const forestRef = useRef<HTMLDivElement | null>(null);
+
+  // 点击侧栏底部月度树跳转过来时，平滑滚动到「林子」卡片；尊重系统减弱动态效果偏好
+  useEffect(() => {
+    if (forestScrollKey <= 0) return;
+    const el = forestRef.current;
+    if (!el) return;
+    const reduced =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const raf = window.requestAnimationFrame(() => {
+      el.scrollIntoView({
+        behavior: reduced ? "auto" : "smooth",
+        block: "end",
+      });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [forestScrollKey]);
 
   const clearTimers = useCallback(() => {
     if (openTimerRef.current != null) {
@@ -83,6 +106,14 @@ export default function StatsView() {
   const cleanup = useMemo(
     () => cleanupStats(rows, includeHabits, new Date()),
     [rows, includeHabits],
+  );
+  // 林子固定排除习惯、往月 cap = 1，不随顶栏「包含习惯」开关变化，与侧栏月度树保持同口径
+  const forestMonths = useMemo(() => {
+    return buildForestMonths(rows, new Date(`${todayKey}T12:00:00`));
+  }, [rows, todayKey]);
+  const hasHabitToday = useMemo(
+    () => hasHabitCompletedOnDay(rows, todayKey),
+    [rows, todayKey],
   );
 
   // 翻页边界：最早到有数据的月份（没有数据则停在本月），最晚到本月（不翻未来）
@@ -205,112 +236,114 @@ export default function StatsView() {
       </header>
 
       <div className="stats-scroll">
-        <div className="stats-card">
-          <div className="stats-kicker">今日时段</div>
-          <HourStrip
-            todayRows={todayRows}
-            activeKey={popover?.key ?? null}
-            onPick={pick}
-            onHover={hoverCell}
-            onLeave={leaveHover}
-          />
-        </div>
-
-        <div className="stats-card">
-          <div className="stats-cal-head">
-            <div className="stats-cal-title-wrap">
-              <div className="stats-kicker">完成热力</div>
-              <button
-                type="button"
-                className="stats-cal-title"
-                onClick={() => {
-                  closePopover();
-                  setCursor({ year: curYear, month0: curMonth0 });
-                }}
-              >
-                {title}
-              </button>
-            </div>
-            <div className="stats-cal-ctl">
-              <button
-                type="button"
-                className="stats-arrow"
-                aria-label="上一页"
-                disabled={!canPrev}
-                onClick={() => step(-1)}
-              >
-                ‹
-              </button>
-              <button
-                type="button"
-                className="stats-arrow"
-                aria-label="下一页"
-                disabled={!canNext}
-                onClick={() => step(1)}
-              >
-                ›
-              </button>
-              <div className="history-seg" role="tablist">
+        <div className="stats-top">
+          <div className="stats-card stats-cal-card">
+            <div className="stats-cal-head">
+              <div className="stats-cal-title-wrap">
+                <div className="stats-kicker">完成热力</div>
                 <button
                   type="button"
-                  className={`history-seg-btn ${mode === "month" ? "active" : ""}`}
-                  onClick={() => switchMode("month")}
+                  className="stats-cal-title"
+                  onClick={() => {
+                    closePopover();
+                    setCursor({ year: curYear, month0: curMonth0 });
+                  }}
                 >
-                  月
-                </button>
-                <button
-                  type="button"
-                  className={`history-seg-btn ${mode === "year" ? "active" : ""}`}
-                  onClick={() => switchMode("year")}
-                >
-                  年
+                  {title}
                 </button>
               </div>
+              <div className="stats-cal-ctl">
+                <button
+                  type="button"
+                  className="stats-arrow"
+                  aria-label="上一页"
+                  disabled={!canPrev}
+                  onClick={() => step(-1)}
+                >
+                  ‹
+                </button>
+                <button
+                  type="button"
+                  className="stats-arrow"
+                  aria-label="下一页"
+                  disabled={!canNext}
+                  onClick={() => step(1)}
+                >
+                  ›
+                </button>
+                <div className="history-seg" role="tablist">
+                  <button
+                    type="button"
+                    className={`history-seg-btn ${mode === "month" ? "active" : ""}`}
+                    onClick={() => switchMode("month")}
+                  >
+                    月
+                  </button>
+                  <button
+                    type="button"
+                    className={`history-seg-btn ${mode === "year" ? "active" : ""}`}
+                    onClick={() => switchMode("year")}
+                  >
+                    年
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="stats-cal-body">
+            {mode === "month" ? (
+              <MonthGrid
+                year={cursor.year}
+                month0={cursor.month0}
+                buckets={buckets}
+                todayKey={todayKey}
+                activeKey={popover?.key ?? null}
+                onPick={pick}
+                onHover={hoverCell}
+                onLeave={leaveHover}
+              />
+            ) : (
+              <div className="stats-year">
+                {Array.from({ length: 12 }, (_, m) => (
+                  <div key={m} className="stats-mini">
+                    <button
+                      type="button"
+                      className="stats-mini-title"
+                      onClick={() => {
+                        closePopover();
+                        setCursor({ year: cursor.year, month0: m });
+                        setMode("month");
+                      }}
+                    >
+                      {m + 1} 月
+                    </button>
+                    <MonthGrid
+                      year={cursor.year}
+                      month0={m}
+                      buckets={buckets}
+                      todayKey={todayKey}
+                      compact
+                      activeKey={popover?.key ?? null}
+                      onPick={pick}
+                      onHover={hoverCell}
+                      onLeave={leaveHover}
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
             </div>
           </div>
 
-          <div className="stats-cal-body">
-          {mode === "month" ? (
-            <MonthGrid
-              year={cursor.year}
-              month0={cursor.month0}
-              buckets={buckets}
-              todayKey={todayKey}
+          <div className="stats-card stats-hour-card">
+            <div className="stats-kicker">今日时段</div>
+            <HourStrip
+              todayRows={todayRows}
               activeKey={popover?.key ?? null}
               onPick={pick}
               onHover={hoverCell}
               onLeave={leaveHover}
             />
-          ) : (
-            <div className="stats-year">
-              {Array.from({ length: 12 }, (_, m) => (
-                <div key={m} className="stats-mini">
-                  <button
-                    type="button"
-                    className="stats-mini-title"
-                    onClick={() => {
-                      closePopover();
-                      setCursor({ year: cursor.year, month0: m });
-                      setMode("month");
-                    }}
-                  >
-                    {m + 1} 月
-                  </button>
-                  <MonthGrid
-                    year={cursor.year}
-                    month0={m}
-                    buckets={buckets}
-                    todayKey={todayKey}
-                    compact
-                    activeKey={popover?.key ?? null}
-                    onPick={pick}
-                    onHover={hoverCell}
-                    onLeave={leaveHover}
-                  />
-                </div>
-              ))}
-            </div>
-          )}
           </div>
         </div>
 
@@ -321,6 +354,12 @@ export default function StatsView() {
           </div>
           <CleanupCard stats={cleanup} />
         </div>
+
+        <ForestCard
+          cardRef={forestRef}
+          months={forestMonths}
+          hasHabitToday={hasHabitToday}
+        />
       </div>
 
       {popover && (

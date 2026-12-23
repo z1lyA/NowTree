@@ -1,4 +1,5 @@
-// 1.4.0：今日时段热力。休息段（0 点到早起点）合并成一个宽格，其后逐小时一格；
+// 1.4.0 / 1.5.0：今日时段热力（竖排时间轴，与月/年热力日历并排）。
+// 休息段（0 点到早起点）占略高一格，其后逐小时一行；
 // 缝隙和刻度都取自用户的「时段分界线」设置，所以不写死 6/13/18。
 import { useMemo } from "react";
 import type { Transaction } from "../../types/transaction";
@@ -48,8 +49,11 @@ export default function HourStrip({
           <div
             key={key}
             role="listitem"
-            className={"hour-col" + (c.isRest ? " rest" : "") + (gap ? " gap" : "")}
+            className={"hour-row" + (c.isRest ? " rest" : "") + (gap ? " gap" : "")}
           >
+            <span className="hour-tick num">
+              {c.isRest ? "休" : tickHours.has(c.startHour) ? c.startHour : ""}
+            </span>
             <button
               type="button"
               data-heat-cell
@@ -60,7 +64,6 @@ export default function HourStrip({
               onMouseLeave={onLeave}
               onClick={(e) => onPick(buildTarget(e.currentTarget))}
             />
-            <span className="hour-tick">{!c.isRest && tickHours.has(c.startHour) ? c.startHour : ""}</span>
           </div>
         );
       })}

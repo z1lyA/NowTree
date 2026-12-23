@@ -39,6 +39,9 @@ interface TxStore {
   active: Transaction[];
   // 1.1.11：历史记录（所有 status='completed' 且未删除的记录，只读展示）。
   history: Transaction[];
+  // 1.5.0：月度尤加利树微动效触发键（仅正向完成递增；撤销 / 跳过 / 重载均不递增）。
+  treePulseKey: number;
+  treeAmbientPulseKey: number;
   loading: boolean;
   error: string | null;
   loadInbox: () => Promise<void>;
@@ -87,6 +90,8 @@ export const useTxStore = create<TxStore>((set, get) => ({
   inbox: [],
   active: [],
   history: [],
+  treePulseKey: 0,
+  treeAmbientPulseKey: 0,
   loading: false,
   error: null,
   dragActive: false,
@@ -269,6 +274,8 @@ export const useTxStore = create<TxStore>((set, get) => ({
       set((s) => ({
         active: s.active.map((x) => (x.id === t.id ? updatedHabit : x)),
         history: nextHistory,
+        // 习惯只驱动暖日氛围层动效，不触发树体摇曳
+        treeAmbientPulseKey: s.treeAmbientPulseKey + 1,
       }));
       showToast("已完成", {
         label: "撤销",
@@ -308,6 +315,8 @@ export const useTxStore = create<TxStore>((set, get) => ({
           const groupIds = [parent.id, ...siblings.map((c) => c.id)];
           await get().archiveIds(groupIds);
           await get().loadHistory();
+          // 仅对这次正向完成的子任务轻摇一次，父项目自动完结不叠加触发
+          set((s) => ({ treePulseKey: s.treePulseKey + 1 }));
           showToast("项目已完成", {
             label: "撤销",
             onClick: async () => {
@@ -328,6 +337,7 @@ export const useTxStore = create<TxStore>((set, get) => ({
         }
       }
       await get().loadHistory();
+      set((s) => ({ treePulseKey: s.treePulseKey + 1 }));
       showToast("已完成", {
         label: "撤销",
         onClick: async () => {
@@ -351,6 +361,7 @@ export const useTxStore = create<TxStore>((set, get) => ({
     });
     set((s) => ({ active: s.active.filter((x) => x.id !== id) }));
     await get().loadHistory();
+    set((s) => ({ treePulseKey: s.treePulseKey + 1 }));
     showToast("已完成", {
       label: "撤销",
       onClick: async () => {

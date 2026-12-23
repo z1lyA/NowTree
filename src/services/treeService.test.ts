@@ -6,6 +6,7 @@ import {
   computeTreeGrowth,
   filterTreeRows,
   formatTreeTooltip,
+  hasHabitCompletedOnDay,
   monthCap,
   summarizeMonthTree,
 } from "./treeService";
@@ -189,6 +190,15 @@ describe("buildForestMonths 往月与空月规则", () => {
     expect(formatTreeTooltip(forest[2])).toBe("2026-09 · 1 天 · 1 件");
   });
 
+  it("仅有习惯打卡记录的月份在林子中被省略，不受「包含习惯」口径影响", () => {
+    const habitOnlyOct = mk({ repeat_rule: "daily", completed_time: local(2026, 10, 12, 9) });
+    const taskNov = mk({ completed_time: local(2026, 11, 15, 10) });
+    const now = new Date(2026, 11, 22, 12);
+
+    const forest = buildForestMonths([habitOnlyOct, taskNov], now);
+    expect(forest.map((m) => m.monthKey)).toEqual(["2026-11"]);
+  });
+
   it("空记录返回空数组，单月查询返回零状态嫩芽", () => {
     const now = new Date(2026, 11, 15, 12);
     expect(buildForestMonths([], now)).toEqual([]);
@@ -198,5 +208,54 @@ describe("buildForestMonths 往月与空月规则", () => {
     expect(empty.growth.height).toBe(0);
     expect(empty.growth.leaf).toBe(0);
     expect(empty.growth.stage).toBe("sprout");
+  });
+});
+
+describe("hasHabitCompletedOnDay 与 tooltip 氛围层提示", () => {
+  it("仅匹配指定本地日期、未删除且已完成的习惯记录", () => {
+    const normalDone = mk({ status: "completed", completed_time: local(2026, 12, 22, 9) });
+    const activeHabit = mk({ status: "active", repeat_rule: "daily", completed_time: local(2026, 12, 22, 9) });
+    const deletedHabit = mk({ deleted: true, status: "completed", repeat_rule: "daily", completed_time: local(2026, 12, 22, 9) });
+    const validHabit = mk({ status: "completed", repeat_rule: "daily", completed_time: local(2026, 12, 22, 10) });
+    const legacyHabit = mk({
+      status: "completed",
+      category: "habit" as unknown as Transaction["category"],
+      completed_time: local(2026, 12, 20, 8),
+    });
+
+    expect(hasHabitCompletedOnDay([], "2026-12-22")).toBe(false);
+    expect(hasHabitCompletedOnDay([normalDone, activeHabit, deletedHabit], "2026-12-22")).toBe(false);
+    expect(hasHabitCompletedOnDay([normalDone, activeHabit, deletedHabit, validHabit], "2026-12-22")).toBe(true);
+    expect(hasHabitCompletedOnDay([legacyHabit], "2026-12-20")).toBe(true);
+    expect(hasHabitCompletedOnDay([legacyHabit], "2026-12-21")).toBe(false);
+  });
+
+  it("跨零点按本地日期归属，completed_time 缺失时按既有规则回退", () => {
+    const lateNight = mk({ repeat_rule: "daily", completed_time: local(2026, 12, 21, 23, 55) });
+    const earlyNext = mk({ repeat_rule: "daily", completed_time: local(2026, 12, 22, 0, 5) });
+    const fallbackUpdated = mk({
+      repeat_rule: "daily",
+      completed_time: null,
+      updated_time: local(2026, 12, 23, 7, 30),
+      created_time: local(2026, 12, 1, 9),
+    });
+
+    expect(hasHabitCompletedOnDay([lateNight], "2026-12-21")).toBe(true);
+    expect(hasHabitCompletedOnDay([lateNight], "2026-12-22")).toBe(false);
+    expect(hasHabitCompletedOnDay([earlyNext], "2026-12-21")).toBe(false);
+    expect(hasHabitCompletedOnDay([earlyNext], "2026-12-22")).toBe(true);
+    expect(hasHabitCompletedOnDay([fallbackUpdated], "2026-12-23")).toBe(true);
+    expect(hasHabitCompletedOnDay([fallbackUpdated], "2026-12-01")).toBe(false);
+  });
+
+  it("formatTreeTooltip 仅在今日有习惯打卡时末尾补 `· 今日习惯 ✓`", () => {
+    const s = summarizeMonthTree(
+      [mk({ completed_time: local(2026, 12, 22, 10) })],
+      "2026-12",
+      new Date(2026, 11, 22, 12),
+    );
+    expect(formatTreeTooltip(s)).toBe("2026-12 · 1 天 · 1 件");
+    expect(formatTreeTooltip(s, false)).toBe("2026-12 · 1 天 · 1 件");
+    expect(formatTreeTooltip(s, true)).toBe("2026-12 · 1 天 · 1 件 · 今日习惯 ✓");
   });
 });

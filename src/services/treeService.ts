@@ -175,7 +175,22 @@ export function buildForestMonths(
     }));
 }
 
-/** 侧栏与林子共用的原生 tooltip 文本：`YYYY-MM · N 天 · M 件`。 */
-export function formatTreeTooltip(summary: MonthlyTreeSummary): string {
-  return `${summary.monthKey} · ${summary.activeDays} 天 · ${summary.doneCount} 件`;
+/** 判定指定本地日期（YYYY-MM-DD）是否存在至少 1 条未删除的已完成习惯记录。 */
+export function hasHabitCompletedOnDay(rows: Transaction[], dayKey: string): boolean {
+  return rows.some(
+    (t) =>
+      !t.deleted &&
+      t.status === "completed" &&
+      isHabitRecord(t) &&
+      dayKeyOf(historyTimestampOf(t)) === dayKey,
+  );
+}
+
+/** 侧栏与林子共用的原生 tooltip 文本；今日有习惯打卡时末尾补 `· 今日习惯 ✓`。 */
+export function formatTreeTooltip(
+  summary: MonthlyTreeSummary,
+  hasHabitToday = false,
+): string {
+  const base = `${summary.monthKey} · ${summary.activeDays} 天 · ${summary.doneCount} 件`;
+  return hasHabitToday ? `${base} · 今日习惯 ✓` : base;
 }

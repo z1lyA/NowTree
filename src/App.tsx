@@ -29,8 +29,13 @@ import { useWeeklyReview } from "./hooks/useWeeklyReview";
 import { useDailyDigest } from "./hooks/useDailyDigest";
 import { resetStaleReminderMarksOnce } from "./utils/reminderMarks";
 import { isHabitDueToday, isHabitTx } from "./services/habitService";
-import { mergeRows } from "./services/statsService";
-import { formatTreeTooltip, monthKeyOf, summarizeMonthTree } from "./services/treeService";
+import { dayKeyOf, mergeRows } from "./services/statsService";
+import {
+  formatTreeTooltip,
+  hasHabitCompletedOnDay,
+  monthKeyOf,
+  summarizeMonthTree,
+} from "./services/treeService";
 import { saveFocusIds } from "./utils/focusList";
 import { checkForUpdate, openReleasesPage } from "./services/updateCheck";
 import type { AvailableUpdate } from "./services/updateCheck";
@@ -58,6 +63,8 @@ const NAV: { key: ViewKey; label: string }[] = [
 
 export default function App() {
   const [view, setView] = useState<ViewKey>("inbox");
+  // 1.5.0：点击侧栏月度树时递增，通知 StatsView 平滑滚动到「林子」卡片；经导航/快捷键切换时归零
+  const [forestScrollKey, setForestScrollKey] = useState(0);
   // 0.1.19：记住 Next 视图当前展开的时段，切走再切回时恢复（默认「早」，不重置）
   const [openSlot, setOpenSlot] = useState<TimeSlot | null>("morning");
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -90,12 +97,15 @@ export default function App() {
   const inbox = useTxStore((s) => s.inbox);
   const active = useTxStore((s) => s.active);
   const history = useTxStore((s) => s.history);
+  const treePulseKey = useTxStore((s) => s.treePulseKey);
+  const treeAmbientPulseKey = useTxStore((s) => s.treeAmbientPulseKey);
 
   // 1.5.0：侧栏月度尤加利树数据（跨月/跨日惰性重算，无定时器）
   const treeRows = useMemo(() => mergeRows(history, active, inbox), [history, active, inbox]);
   const treeNow = new Date();
   const currentMonthKey = monthKeyOf(treeNow);
   const currentDay = treeNow.getDate();
+  const currentDayKey = dayKeyOf(treeNow);
   const monthlyTree = useMemo(() => {
     const d = new Date(
       Number(currentMonthKey.slice(0, 4)),
@@ -104,7 +114,11 @@ export default function App() {
     );
     return summarizeMonthTree(treeRows, currentMonthKey, d);
   }, [treeRows, currentMonthKey, currentDay]);
-  const treeTooltip = formatTreeTooltip(monthlyTree);
+  const hasHabitToday = useMemo(
+    () => hasHabitCompletedOnDay(treeRows, currentDayKey),
+    [treeRows, currentDayKey],
+  );
+  const treeTooltip = formatTreeTooltip(monthlyTree, hasHabitToday);
 
   const navCounts = useMemo<Record<ViewKey, number>>(() => {
     let next = 0;
@@ -173,7 +187,10 @@ export default function App() {
           void loadHistory();
         });
         unOpenView = await listen<string>("nowtree:open-view", (e) => {
-          if (e.payload === "inbox") setView("inbox");
+          if (e.payload === "inbox") {
+            setForestScrollKey(0);
+            setView("inbox");
+          }
         });
         unReminderDue = await listen("nowtree:reminder-due", () => {
           void checkReminders();
@@ -302,6 +319,7 @@ export default function App() {
       };
       const v = map[e.key];
       if (v) {
+        setForestScrollKey(0);
         setView(v);
         // 0.2.0：数字键切换视图后，把当前焦点（鼠标点过的 nav-item）失焦，
         // 避免浏览器因键盘操作点亮 :focus-visible 环、残留绿框。
@@ -358,11 +376,13 @@ export default function App() {
               href="#"
               onClick={(e) => {
                 e.preventDefault();
+                setForestScrollKey(0);
                 setView(n.key);
               }}
               onKeyDown={(e) => {
                 if (e.key === " ") {
                   e.preventDefault();
+                  setForestScrollKey(0);
                   setView(n.key);
                 }
               }}
@@ -375,16 +395,29 @@ export default function App() {
           ))}
         </nav>
 
-        {/* 1.5.0：侧栏底部裸放月度尤加利树（零边框、零常驻文字，方案 A 饱满展示） */}
-        <div className="sidebar-tree" title={treeTooltip}>
+        {/* 1.5.0：侧栏底部裸放月度尤加利树（零边框、零常驻文字，方案 A 饱满展示；点击跳转 Stats 林子） */}
+        <button
+          type="button"
+          className="sidebar-tree"
+          title={treeTooltip}
+          aria-label={`${treeTooltip}（点击查看林子）`}
+          onClick={(e) => {
+            setView("stats");
+            setForestScrollKey((n) => n + 1);
+            e.currentTarget.blur();
+          }}
+        >
           <EucalyptusTree
             growth={monthlyTree.growth}
             doneCount={monthlyTree.doneCount}
+            showAmbientSun={hasHabitToday}
+            pulseKey={treePulseKey}
+            ambientPulseKey={treeAmbientPulseKey}
             width={176}
             height={132}
             ariaLabel={treeTooltip}
           />
-        </div>
+        </button>
 
         {/* 左下角：版本 + 更多菜单（历史 / 主题 / 设置 / 更新） */}
         <div className="sidebar-foot">
@@ -502,7 +535,7 @@ export default function App() {
         {view === "waiting" && <CategoryListView category="waiting" />}
         {view === "someday" && <CategoryListView category="someday" />}
         {view === "habits" && <HabitsView />}
-        {view === "stats" && <StatsView />}
+        {view === "stats" && <StatsView forestScrollKey={forestScrollKey} />}
       </main>
 
       {historyOpen && <HistoryModal onClose={() => setHistoryOpen(false)} />}

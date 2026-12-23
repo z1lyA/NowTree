@@ -73,6 +73,8 @@
   --tree-vein: rgba(220, 234, 229, 0.28);
   --tree-bloom: var(--warn);
   --tree-bloom-hi: color-mix(in srgb, var(--warn) 65%, #FFF2D6);
+  --tree-sun: color-mix(in srgb, var(--warn) 76%, #FFE8A3);
+  --tree-sun-ray: color-mix(in srgb, var(--warn) 68%, #FFE08A);
 
   /* 阴影 */
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.32);
@@ -587,8 +589,56 @@ body.dragging-active .dropdown-menu {
   display: flex; align-items: flex-end; justify-content: center;
   margin: auto -3px 0; padding: var(--space-2) 0 0;
   flex-shrink: 0; line-height: 0;
+  background: transparent; border: 0; cursor: pointer;
+  border-radius: var(--radius-md);
 }
-.sidebar-tree .euca-tree { display: block; }
+.sidebar-tree:hover .euca-tree { filter: brightness(1.06); }
+.sidebar-tree:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.sidebar-tree .euca-tree { display: block; transition: filter var(--dur-fast) var(--ease-out); }
+/* 1.5.0：月度尤加利树微动效（摇曳锚在缩放组内根部 (80,104)，暖日锚在自身平移后中心 (0,0)） */
+.euca-tree-body {
+  transform-box: view-box;
+  transform-origin: 80px 104px;
+}
+.euca-tree-body.euca-sway {
+  animation: euca-sway 460ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+@keyframes euca-sway {
+  0% { transform: rotate(0deg); }
+  22% { transform: rotate(2.6deg); }
+  48% { transform: rotate(-1.9deg); }
+  72% { transform: rotate(0.9deg); }
+  100% { transform: rotate(0deg); }
+}
+.euca-sun {
+  transform-box: view-box;
+  transform-origin: 0 0;
+}
+.euca-sun.euca-sun-enter {
+  animation: euca-sun-enter 300ms var(--ease-out) 1 both;
+}
+@keyframes euca-sun-enter {
+  from { opacity: 0; transform: scale(0.84); }
+  to { opacity: 1; transform: scale(1); }
+}
+.euca-sun.euca-sun-pulse {
+  animation: euca-sun-pulse 380ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+@keyframes euca-sun-pulse {
+  0% { transform: scale(1); opacity: 1; }
+  40% { transform: scale(1.16); opacity: 0.92; }
+  100% { transform: scale(1); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .euca-tree-body.euca-sway,
+  .euca-sun.euca-sun-enter,
+  .euca-sun.euca-sun-pulse {
+    animation: none;
+  }
+}
 .sidebar-foot {
   margin-top: var(--space-3);
   padding: 10px var(--space-2) 2px;
@@ -837,6 +887,8 @@ body.dragging-active .dropdown-menu {
   --tree-vein: rgba(255, 255, 255, 0.34);
   --tree-bloom: var(--warn);
   --tree-bloom-hi: color-mix(in srgb, var(--warn) 60%, #FFF4D6);
+  --tree-sun: color-mix(in srgb, var(--warn) 88%, #F2B23E);
+  --tree-sun-ray: color-mix(in srgb, var(--warn) 80%, #E0A236);
 
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.035);
   --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.06);
@@ -1717,14 +1769,14 @@ body.dragging-active .dropdown-menu {
 /* ===== 1.4.0 Stats 统计 ===== */
 .nav-sep { height: 1px; background: var(--border-subtle); margin: var(--space-2) var(--space-2); flex-shrink: 0; }
 .stats-view .view-header { justify-content: space-between; margin-bottom: var(--space-2); }
-.stats-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 4px; }
+.stats-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 4px; }
 .stats-card {
   background: var(--bg-surface); border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-xl); padding: 10px 16px;
+  border-radius: var(--radius-xl); padding: 8px 16px;
 }
 .stats-kicker {
   font-size: var(--text-md); font-weight: 500; color: var(--text-faint);
-  margin-bottom: 5px; letter-spacing: 0.02em;
+  margin-bottom: 4px; letter-spacing: 0.02em;
 }
 
 /* 热力色：固定四档，用主题 accent 的混色，深浅主题自动适配 */
@@ -1737,22 +1789,34 @@ body.dragging-active .dropdown-menu {
 .heat-cell.active { outline: 2px solid var(--accent); outline-offset: 1px; }
 .heat-cell:not(:disabled):hover { filter: brightness(1.12); }
 
-/* 今日时段 */
-.hour-strip { display: flex; gap: 3px; }
-.hour-col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.hour-col.rest { flex: none; width: 44px; }
-.hour-col.gap { margin-left: 10px; }
-.hour-col .heat-cell { height: 26px; border-radius: var(--radius-sm); }
-.hour-col .heat-cell.heat-l0 { border-bottom: 1px solid var(--border-subtle); border-radius: 0; }
-.hour-tick { height: 16px; margin-top: 3px; font-size: var(--text-md); color: var(--text-faint); white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* 顶排：左完成热力 + 右竖排今日时段（等高对齐，默认小窗可免滚动一屏看全） */
+.stats-top {
+  display: grid; grid-template-columns: minmax(0, 1fr) 156px;
+  gap: 8px; align-items: stretch; flex-shrink: 0;
+}
+.stats-cal-card { min-width: 0; }
+.stats-hour-card { display: flex; flex-direction: column; min-width: 0; padding: 8px 14px; }
 
-/* 月 / 年热力（固定最小高度，切换月/年时下方卡片不抖动） */
-.stats-cal-head { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 6px; }
+/* 今日时段（竖排时间轴） */
+.hour-strip { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 2px; }
+.hour-row { flex: 1; min-height: 7px; display: flex; align-items: center; gap: 6px; }
+.hour-row.rest { flex: 1.4; }
+.hour-row.gap { margin-top: 5px; }
+.hour-row .heat-cell { flex: 1; min-width: 0; height: 100%; border-radius: var(--radius-sm); }
+.hour-row .heat-cell.heat-l0 { background: transparent; border-bottom: 1px solid var(--border-subtle); border-radius: 0; }
+.hour-tick {
+  width: 18px; flex-shrink: 0; text-align: right;
+  font-size: var(--text-xs); line-height: 1; color: var(--text-faint);
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+
+/* 月 / 年热力（固定高度，切换月/年时下方卡片不抖动） */
+.stats-cal-head { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 4px; }
 .stats-cal-title-wrap { display: flex; flex-direction: column; }
 .stats-cal-title-wrap .stats-kicker { margin-bottom: 2px; }
 .stats-cal-title { background: none; border: 0; padding: 0; font: inherit; font-size: var(--text-lg); font-weight: 600; color: var(--text); cursor: pointer; text-align: left; }
 .stats-cal-ctl { display: flex; align-items: center; gap: 6px; }
-.stats-cal-body { height: 244px; display: flex; flex-direction: column; justify-content: flex-start; }
+.stats-cal-body { height: 232px; display: flex; flex-direction: column; justify-content: flex-start; }
 .stats-arrow {
   width: 26px; height: 26px; border: 0; border-radius: var(--radius-md); background: transparent;
   color: var(--text-muted); font-size: var(--text-lg); line-height: 1; cursor: pointer;
@@ -1772,14 +1836,14 @@ body.dragging-active .dropdown-menu {
 .month-day.today { box-shadow: inset 0 0 0 1px var(--accent-ring); }
 .month-grid.compact { gap: 2px; }
 .month-grid.compact .month-day { height: auto; aspect-ratio: 1; border-radius: 2px; padding: 0; }
-.stats-year { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px 14px; }
+.stats-year { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px 10px; }
 .stats-mini .month-grid { max-width: 100px; }
 .stats-mini-title { background: none; border: 0; padding: 0; margin-bottom: 3px; font: inherit; font-size: var(--text-md); color: var(--text-muted); cursor: pointer; }
 .stats-mini-title:hover { color: var(--text); }
 
 /* 下方两列：左列两张卡片纵向叠放，右列清理卡片占满高度 */
-.stats-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: stretch; }
-.stats-left-col { display: flex; flex-direction: column; gap: 10px; }
+.stats-two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: stretch; flex-shrink: 0; }
+.stats-left-col { display: flex; flex-direction: column; gap: 8px; }
 .stats-big { font-size: 32px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .stats-big.sm { font-size: 22px; }
 .stats-unit { font-size: var(--text-md); font-weight: 500; color: var(--text-muted); margin-left: 4px; }
@@ -1792,13 +1856,13 @@ body.dragging-active .dropdown-menu {
 
 /* 灵感转化（左列下卡） */
 .stats-conversion { flex: 1; display: flex; flex-direction: column; justify-content: center; }
-.stats-periods { display: flex; align-items: center; padding: 4px 0; }
+.stats-periods { display: flex; align-items: center; padding: 2px 0; }
 .stats-period { flex: 1; min-width: 0; }
 .stats-period + .stats-period { padding-left: var(--space-4); border-left: 1px solid var(--border-subtle); }
 .stats-period-line { margin-top: 6px; font-size: var(--text-md); white-space: nowrap; }
 .stats-dot { margin: 0 0.45em; color: var(--text-faint); }
 .stats-dest {
-  display: flex; align-items: center; gap: 16px; margin-top: 8px; padding-top: 8px;
+  display: flex; align-items: center; gap: 16px; margin-top: 6px; padding-top: 6px;
   border-top: 1px solid var(--border-subtle); font-size: var(--text-base); font-weight: 600;
 }
 .stats-dest-label { font-size: var(--text-md); font-weight: 400; color: var(--text-faint); }
@@ -1808,7 +1872,7 @@ body.dragging-active .dropdown-menu {
 /* 清理（右列） */
 .stats-cleanup { display: flex; flex-direction: column; justify-content: center; }
 .stats-cleanup .stats-kicker { margin-bottom: 2px; }
-.stats-row { display: grid; grid-template-columns: 96px 1fr; align-items: center; column-gap: 10px; padding: 7px 0; }
+.stats-row { display: grid; grid-template-columns: 96px 1fr; align-items: center; column-gap: 10px; padding: 5px 0; }
 .stats-row + .stats-row { border-top: 1px solid var(--border-subtle); }
 .stats-row-title { font-size: var(--text-md); color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* 热力格浮层：最多容纳 7 条，第 8 条起内部滚动 */
@@ -1823,3 +1887,31 @@ body.dragging-active .dropdown-menu {
 .heat-popover-list li:hover { background: var(--bg-hover); }
 .heat-popover-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .heat-popover-time { color: var(--text-faint); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+
+/* 1.5.0：林子（紧凑单行横向展示，高度克制约 108px） */
+.stats-forest {
+  display: flex; align-items: flex-start; gap: 16px;
+  padding: 8px 16px; min-height: 108px; flex-shrink: 0;
+}
+.stats-forest-kicker {
+  margin-bottom: 0; padding-top: 2px; flex-shrink: 0;
+}
+.stats-forest-row {
+  flex: 1; min-width: 0;
+  display: flex; align-items: flex-end; gap: 16px;
+  overflow-x: auto; overflow-y: hidden;
+}
+.stats-forest-item {
+  flex-shrink: 0;
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  line-height: 0;
+}
+.stats-forest-item .euca-tree { display: block; }
+.stats-forest-label {
+  font-size: var(--text-xs); line-height: 14px;
+  color: var(--text-faint); white-space: nowrap;
+}
+.stats-forest-empty {
+  flex: 1; align-self: center;
+  font-size: var(--text-sm); color: var(--text-faint);
+}

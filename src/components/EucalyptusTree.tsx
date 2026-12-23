@@ -5,7 +5,7 @@
 //   - 所有叶片均带短叶柄与极细叶脉，严格挂载在当前已长出的茎顶或分枝节点上，绝不浮空；
 //   - doneCount > fullI 时进入「丰盈叠生」：持续抽出外围细嫩副枝，并在根影旁落下最多 5 颗金果；
 //   - 全部颜色走 src/styles/index.css 主题 CSS 变量，深浅两套主题均清晰耐看。
-import { useMemo } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { TREE_CONFIG, type TreeGrowth } from "../services/treeService";
 
 export interface EucalyptusTreeProps {
@@ -16,6 +16,12 @@ export interface EucalyptusTreeProps {
   height?: number;
   /** 可调满叶件数基准，默认取 TREE_CONFIG.fullI（100）。 */
   fullI?: number;
+  /** 是否点亮右上角极简暖日氛围层（仅当月且今日完成至少 1 次习惯时传 true；往月林子不传）。 */
+  showAmbientSun?: boolean;
+  /** 一次性任务完成触发键（递增时触发约 460ms 轻微弹性摇曳，满叶后仍反馈）。 */
+  pulseKey?: number;
+  /** 习惯打卡触发键（递增时：暖日首次出现淡入 300ms，已点亮时轻脉冲）。 */
+  ambientPulseKey?: number;
   ariaLabel?: string;
   className?: string;
 }
@@ -99,6 +105,22 @@ interface SecondaryTwig {
 
 const CX = 80;
 const GROUND_Y = 104;
+
+// 右上角极简暖日剪影（实心圆盘 + 8 条短放射线，无模糊光晕；位于缩放组外避免随树冠摇曳）
+const SUN_CX = 136;
+const SUN_CY = 22;
+const SUN_DISC_R = 6.2;
+const SUN_RAY_IN = 8.4;
+const SUN_RAY_OUT = 11.6;
+const SUN_RAYS = Array.from({ length: 8 }, (_, i) => {
+  const rad = (i * Math.PI) / 4;
+  return {
+    x1: Math.cos(rad) * SUN_RAY_IN,
+    y1: Math.sin(rad) * SUN_RAY_IN,
+    x2: Math.cos(rad) * SUN_RAY_OUT,
+    y2: Math.sin(rad) * SUN_RAY_OUT,
+  };
+});
 
 // 8 根不对称有机尤加利主枝（恢复首版修长匀称比例，由外层整体等比例放大）
 const BRANCH_SPECS: readonly BranchSpec[] = [
@@ -343,9 +365,48 @@ export default function EucalyptusTree({
   width = 160,
   height = 120,
   fullI = TREE_CONFIG.fullI,
+  showAmbientSun = false,
+  pulseKey = 0,
+  ambientPulseKey = 0,
   ariaLabel,
   className,
 }: EucalyptusTreeProps) {
+  // 仅在挂载后 pulseKey 实际递增时触发轻摇，避免初始挂载或撤销回放正向动效
+  const prevPulseKeyRef = useRef(pulseKey);
+  const [swaySeq, setSwaySeq] = useState(0);
+  useLayoutEffect(() => {
+    if (pulseKey !== prevPulseKeyRef.current) {
+      prevPulseKeyRef.current = pulseKey;
+      if (pulseKey > 0) setSwaySeq((n) => n + 1);
+    }
+  }, [pulseKey]);
+
+  // 暖日入场（false -> true 淡入 300ms）与再打卡轻脉冲（保持 true 且 ambientPulseKey 递增）
+  // 用 useLayoutEffect 在首帧绘制前切换类名，杜绝淡入前闪一下全亮
+  const prevShowSunRef = useRef(showAmbientSun);
+  const prevAmbientPulseRef = useRef(ambientPulseKey);
+  const [sunAnim, setSunAnim] = useState<{ mode: "none" | "enter" | "pulse"; seq: number }>({
+    mode: "none",
+    seq: 0,
+  });
+  useLayoutEffect(() => {
+    const wasShowing = prevShowSunRef.current;
+    const pulseChanged = ambientPulseKey !== prevAmbientPulseRef.current;
+    prevShowSunRef.current = showAmbientSun;
+    prevAmbientPulseRef.current = ambientPulseKey;
+
+    if (!showAmbientSun) {
+      setSunAnim((prev) => (prev.mode === "none" ? prev : { mode: "none", seq: prev.seq }));
+      return;
+    }
+
+    if (!wasShowing) {
+      setSunAnim((prev) => ({ mode: "enter", seq: prev.seq + 1 }));
+    } else if (pulseChanged && ambientPulseKey > 0) {
+      setSunAnim((prev) => ({ mode: "pulse", seq: prev.seq + 1 }));
+    }
+  }, [showAmbientSun, ambientPulseKey]);
+
   const scene = useMemo(() => {
     const hVal = clamp(growth.height);
     const lVal = clamp(growth.leaf);
@@ -559,20 +620,54 @@ export default function EucalyptusTree({
       role="img"
       aria-label={ariaLabel ?? "本月尤加利树"}
     >
-      {/* 氛围层预留槽（02 任务接入今日暖日剪影；保持在缩放组外，坐标独立） */}
-      <g data-layer="ambient" className="euca-ambient" />
+      {/* 氛围层：今日至少完成 1 次习惯时在树冠右上方点亮极简暖日（坐标独立，不随树体摇曳） */}
+      <g data-layer="ambient" className="euca-ambient">
+        {showAmbientSun && (
+          <g transform={`translate(${SUN_CX} ${SUN_CY})`}>
+            <g
+              key={`sun-${sunAnim.seq}`}
+              className={
+                sunAnim.mode === "enter"
+                  ? "euca-sun euca-sun-enter"
+                  : sunAnim.mode === "pulse"
+                    ? "euca-sun euca-sun-pulse"
+                    : "euca-sun"
+              }
+            >
+              <circle cx="0" cy="0" r={SUN_DISC_R} fill="var(--tree-sun)" />
+              {SUN_RAYS.map((ray, idx) => (
+                <line
+                  key={idx}
+                  x1={fmt(ray.x1)}
+                  y1={fmt(ray.y1)}
+                  x2={fmt(ray.x2)}
+                  y2={fmt(ray.y2)}
+                  stroke="var(--tree-sun-ray)"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                />
+              ))}
+            </g>
+          </g>
+        )}
+      </g>
 
       {/* 保持首版修长比例，绕根部中心等比例放大至画布更饱满（配合侧栏 176×132 约放大 1.23×） */}
       <g transform="translate(80 111) scale(1.12) translate(-80 -104)">
-      {/* 树干层：根部柔影 + 微展细根 + S 型锥形干 + 树皮暗纹 */}
+      {/* 根部柔影固定在地面，不随树体摇曳倾斜 */}
+      <ellipse
+        cx={CX}
+        cy={GROUND_Y + 1.2}
+        rx={fmt(scene.shadowRx)}
+        ry={fmt(scene.shadowRy)}
+        fill="var(--tree-shadow)"
+      />
+      <g
+        key={`body-${swaySeq}`}
+        className={swaySeq > 0 ? "euca-tree-body euca-sway" : "euca-tree-body"}
+      >
+      {/* 树干层：微展细根 + S 型锥形干 + 树皮暗纹 */}
       <g data-layer="trunk" className="euca-trunk">
-        <ellipse
-          cx={CX}
-          cy={GROUND_Y + 1.2}
-          rx={fmt(scene.shadowRx)}
-          ry={fmt(scene.shadowRy)}
-          fill="var(--tree-shadow)"
-        />
         {scene.roots.map((d, idx) => (
           <path key={`root-${idx}`} d={d} fill="var(--tree-bark)" />
         ))}
@@ -680,6 +775,7 @@ export default function EucalyptusTree({
             />
           </g>
         ))}
+      </g>
       </g>
       </g>
     </svg>

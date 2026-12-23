@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { useTxStore } from "./useTxStore";
 import { mergeSnapshotsForRestore } from "../services/transactionService";
+import * as toastMod from "../toast";
 
 describe("useTxStore 物理删除、快照撤销、归档与 Project 联动（1.1.11）", () => {
   beforeEach(() => {
@@ -8,6 +9,8 @@ describe("useTxStore 物理删除、快照撤销、归档与 Project 联动（1.
       inbox: [],
       active: [],
       history: [],
+      treePulseKey: 0,
+      treeAmbientPulseKey: 0,
       loading: false,
       error: null,
       dragActive: false,
@@ -233,5 +236,80 @@ describe("useTxStore 物理删除、快照撤销、归档与 Project 联动（1.
     await useTxStore.getState().toggleComplete(kids[1].id);
     expect(useTxStore.getState().history.some((t) => t.id === kids[1].id)).toBe(true);
     expect(useTxStore.getState().history.some((t) => t.id === proj.id)).toBe(true);
+  });
+
+  it("仅正向完成递增树动效触发键：任务摇曳、习惯暖日，撤销与跳过不触发", async () => {
+    const spy = vi.spyOn(toastMod, "showToast");
+    try {
+      // 1. 普通任务完成 → treePulseKey +1；撤销不递增
+      await useTxStore.getState().createTx({
+        title: "普通任务",
+        category: "next_action",
+        status: "active",
+      });
+      const normal = useTxStore.getState().active.find((t) => t.title === "普通任务")!;
+      await useTxStore.getState().toggleComplete(normal.id);
+      expect(useTxStore.getState().treePulseKey).toBe(1);
+      expect(useTxStore.getState().treeAmbientPulseKey).toBe(0);
+
+      const normalUndo = spy.mock.calls[spy.mock.calls.length - 1]?.[1]?.onClick;
+      expect(normalUndo).toBeTypeOf("function");
+      await normalUndo!();
+      expect(useTxStore.getState().treePulseKey).toBe(1);
+      expect(useTxStore.getState().treeAmbientPulseKey).toBe(0);
+
+      // 2. Project 子任务逐一完成（含最后一项自动完结父项目）→ 每个子任务仅递增 1 次；重复点击已完子任务不递增
+      await useTxStore.getState().createTx({
+        title: "动效项目",
+        category: "project",
+        status: "active",
+      });
+      const proj = useTxStore.getState().active.find((t) => t.title === "动效项目")!;
+      await useTxStore.getState().addChild(proj.id, { title: "子1" });
+      await useTxStore.getState().addChild(proj.id, { title: "子2" });
+      const kids = useTxStore.getState().active.filter((t) => t.parent_id === proj.id);
+
+      await useTxStore.getState().toggleComplete(kids[0].id);
+      expect(useTxStore.getState().treePulseKey).toBe(2);
+      await useTxStore.getState().toggleComplete(kids[0].id);
+      expect(useTxStore.getState().treePulseKey).toBe(2);
+
+      await useTxStore.getState().toggleComplete(kids[1].id);
+      expect(useTxStore.getState().treePulseKey).toBe(3);
+
+      const projUndo = spy.mock.calls[spy.mock.calls.length - 1]?.[1]?.onClick;
+      expect(projUndo).toBeTypeOf("function");
+      await projUndo!();
+      expect(useTxStore.getState().treePulseKey).toBe(3);
+
+      // 3. 习惯首次与再次打卡均只递增 treeAmbientPulseKey；跳过与撤销不递增
+      await useTxStore.getState().createTx({
+        title: "喝水",
+        category: "next_action",
+        status: "active",
+        repeat_rule: "daily",
+        next_due_date: "2026-12-22",
+      });
+      const habit = useTxStore.getState().active.find((t) => t.title === "喝水")!;
+      await useTxStore.getState().skipHabit(habit.id);
+      expect(useTxStore.getState().treePulseKey).toBe(3);
+      expect(useTxStore.getState().treeAmbientPulseKey).toBe(0);
+
+      await useTxStore.getState().toggleComplete(habit.id);
+      expect(useTxStore.getState().treePulseKey).toBe(3);
+      expect(useTxStore.getState().treeAmbientPulseKey).toBe(1);
+
+      await useTxStore.getState().toggleComplete(habit.id);
+      expect(useTxStore.getState().treePulseKey).toBe(3);
+      expect(useTxStore.getState().treeAmbientPulseKey).toBe(2);
+
+      const habitUndo = spy.mock.calls[spy.mock.calls.length - 1]?.[1]?.onClick;
+      expect(habitUndo).toBeTypeOf("function");
+      await habitUndo!();
+      expect(useTxStore.getState().treePulseKey).toBe(3);
+      expect(useTxStore.getState().treeAmbientPulseKey).toBe(2);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
