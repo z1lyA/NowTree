@@ -54,7 +54,7 @@
 
 1. 同步 4 处版本号至 `X.Y.Z`（见 §1），并更新 `CHANGELOG.md`（§2）与 `Materials/release_notes/RELEASE_NOTES_vX.Y.Z.md`（§3）。
 2. 跑完四项自检（`tsc --noEmit`、`npm test`、`npm run build`、`cargo build --manifest-path src-tauri/Cargo.toml`，同时自动更新 `Cargo.lock`）。
-3. 运行 `cmd /c scripts\build-release.bat`（全程无交互，自动使用 `Materials/updater/nowtree-updater.key` 签名并生成 `bundle/latest.json`），产出 `NowTree.exe`、`bundle/nsis/NowTree_X.Y.Z_x64-setup.exe`、`bundle/msi/NowTree_X.Y.Z_x64_en-US.msi` 与 `bundle/latest.json`。
+3. 由**用户本地运行 `scripts\build-release.bat`**（签名私钥加密，会交互提示输入密码；Agent 不得代跑以免卡死在密码提示，也禁止索要或写入私钥密码）。脚本会自动签名并调用 `make-latest-json.ps1`，产出 `NowTree.exe`、`bundle/nsis/NowTree_X.Y.Z_x64-setup.exe`（及 `.sig`）、`bundle/msi/NowTree_X.Y.Z_x64_en-US.msi`（及 `.sig`）与 `bundle/latest.json`。
 4. 核对 `bundle/latest.json` 中的 `version` 与 `X.Y.Z` 一致、附件 URL 文件名与实际产出文件完全一致。
 5. 提交前检查 `git status`（勿带入 `dist/`、`target/`、`Materials/`、临时文件），然后 commit 并推送 `main`。
 6. 打标签并推送：`git tag vX.Y.Z` → `git push origin vX.Y.Z`。
