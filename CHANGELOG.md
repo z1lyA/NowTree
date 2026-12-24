@@ -4,6 +4,26 @@
 
 ---
 
+## 1.5.1（2026-12-24）
+
+本次为 **最小启动悬浮窗修复版本**：修复拖入最小启动的习惯在主窗口完成/跳过或跨零点后再次自动出现的残留问题，并同步修复一条既有测试的日期漂移问题。
+
+### 修复
+- **最小启动习惯与残留列表同步清理（`src/App.tsx`、`src/focus/FocusApp.tsx`、`src/store/useTxStore.ts`）**：
+  - 主窗口完成或跳过事务/习惯（含 Project 子任务完成、整组自动归档、`updateTx` 迁出最后未完子任务触发原父归档，以及近 7 天补勾今日导致不再到期）时，同步调用 `removeFromFocusList` 移出最小启动。
+  - `FocusApp` 刷新时直接移出已删、已完成或当日已不再到期的习惯 ID，排序时不再保留 `hiddenIds`，杜绝跨零点后习惯「自动复活」。
+  - `App` 启动检测 `is_focus_window_open === false` 时兜底执行 `saveFocusIds([])`，清理上次直接退出主程序未收到关窗事件导致的残留列表。
+
+### 工程
+- 测试：修复 `src/store/useTxStore.test.ts` 中 `toggleHabitDay` 用例写死 `todayKey: "2026-12-23"` 导致跨日失败的日期漂移问题（改用 `vi.useFakeTimers()` 固定测试时钟）。
+- 版本号同步更新至 `1.5.1`（`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src/App.tsx`、`src-tauri/Cargo.lock`）。
+- 四项自检：`npx tsc --noEmit`、`npm test`（`16/16` 文件，`197/197` 用例）、`npm run build`、`cargo build --manifest-path src-tauri/Cargo.toml` 全部通过。
+
+### 已知限制
+- 在主窗口完成任务或习惯后若点击 Toast「撤销」，事务会恢复回工作视图，但不会自动重新塞回最小启动窗口（避免误复活）。
+
+---
+
 ## 1.5.0（2026-12-23）
 
 本次为 **种树（月度尤加利树与林子）与日常体验精修**：左侧栏底部常驻一棵随完成自然生长的月度尤加利树，`Stats` 底部新增紧凑单行「林子」并重排为竖排今日时段（默认小窗免滚动一屏看全）；同时补齐跨零点自动更新、习惯周期累计与近 7 天补勾、拖拽「加入 Next」悬浮图标、新时段摘要卡自动顶替旧卡，以及主窗口启动定位优化。

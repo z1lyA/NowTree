@@ -34,6 +34,11 @@ export default function FocusApp() {
         visible.push(t);
       }
     }
+    const nextIds = visible.map((t) => t.id);
+    // 1.5.1：同步移出已删、已完成或当日已不再到期的习惯，防止留作隐藏 ID 后跨零点复活
+    if (nextIds.length !== ids.length) {
+      saveFocusIds(nextIds);
+    }
     setItems(visible);
   }, []);
 
@@ -95,8 +100,7 @@ export default function FocusApp() {
     const map = new Map(items.map((t) => [t.id, t]));
     const reordered = nextIds.map((id) => map.get(id)).filter((t): t is Transaction => !!t);
     setItems(reordered);
-    const hiddenIds = loadFocusIds().filter((id) => !nextIds.includes(id));
-    saveFocusIds([...nextIds, ...hiddenIds]);
+    saveFocusIds(nextIds);
   }
 
   async function handleAdd(e: React.FormEvent) {

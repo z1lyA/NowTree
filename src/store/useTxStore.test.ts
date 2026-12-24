@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { useTxStore } from "./useTxStore";
 import { mergeSnapshotsForRestore } from "../services/transactionService";
 import * as toastMod from "../toast";
@@ -343,6 +343,8 @@ describe("rolloverDay 跨零点自动更新（1.5.0）", () => {
 
 describe("toggleHabitDay 近 7 天补勾与取消（1.5.0）", () => {
   beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-23T12:00:00"));
     useTxStore.setState({
       inbox: [],
       active: [],
@@ -351,6 +353,10 @@ describe("toggleHabitDay 近 7 天补勾与取消（1.5.0）", () => {
       treePulseKey: 0,
       treeAmbientPulseKey: 0,
     });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("补勾往日写历史且不触发今日暖日脉冲，取消会删除记录", async () => {

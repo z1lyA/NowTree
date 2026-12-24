@@ -174,7 +174,10 @@ export default function App() {
     let unFocusComplete: (() => void) | undefined;
     (async () => {
       try {
-        setFocusOpen(await invoke<boolean>("is_focus_window_open"));
+        const open = await invoke<boolean>("is_focus_window_open");
+        setFocusOpen(open);
+        // 1.5.1：启动时最小启动窗未打开（如上次直接退出程序未收到关窗事件），兜底清掉残留列表
+        if (!open) saveFocusIds([]);
         unDataChanged = await listen("nowtree:data-changed", () => {
           void loadActive();
           void loadInbox();
@@ -415,7 +418,7 @@ export default function App() {
 
         {/* 左下角：版本 + 更多菜单（历史 / 主题 / 设置 / 更新） */}
         <div className="sidebar-foot">
-          <span className="num">v1.5.0</span>
+          <span className="num">v1.5.1</span>
           <div className="side-drop">
             <button
               ref={menuBtnRef}
@@ -516,7 +519,7 @@ export default function App() {
             <span>检查更新</span>
           </button>
           <div className="side-menu-sep" />
-          <div className="side-menu-version">v1.5.0 · 本地 SQLite</div>
+          <div className="side-menu-version">v1.5.1 · 本地 SQLite</div>
           <div className="side-menu-motto">种一棵树最好的时间是十年前，其次是现在</div>
         </div>
       )}

@@ -10,11 +10,13 @@ import {
   computeNextDueAfterSkip,
   fmtLocalDate,
   habitCompletionRowsOnDay,
+  isHabitDueToday,
   isHabitTx,
   parseRepeatRule,
   parseSkips,
   serializeSkips,
 } from "../services/habitService";
+import { removeFromFocusList } from "../utils/focusList";
 import { pushReminderCards, reminderCardOf } from "../services/reminders";
 import type { ReminderCard } from "../services/reminderCards";
 import { showToast } from "../toast";
@@ -242,6 +244,7 @@ export const useTxStore = create<TxStore>((set, get) => ({
           await transactionRepo.update(parent.id, { status: "completed", completed_time: now });
           const groupIds = [parent.id, ...siblings.map((c) => c.id)];
           await get().archiveIds(groupIds);
+          for (const gid of groupIds) removeFromFocusList(gid);
           await get().loadHistory();
           showToast("原项目已完成", {
             label: "撤销",
@@ -288,6 +291,7 @@ export const useTxStore = create<TxStore>((set, get) => ({
         next_due_date: nextDue,
         time_slot: rule.defaultSlot,
       });
+      removeFromFocusList(t.id);
       set((s) => ({
         active: s.active.map((x) => (x.id === t.id ? updatedHabit : x)),
         history: nextHistory,
@@ -331,6 +335,7 @@ export const useTxStore = create<TxStore>((set, get) => ({
           });
           const groupIds = [parent.id, ...siblings.map((c) => c.id)];
           await get().archiveIds(groupIds);
+          for (const gid of groupIds) removeFromFocusList(gid);
           await get().loadHistory();
           // 仅对这次正向完成的子任务轻摇一次，父项目自动完结不叠加触发
           set((s) => ({ treePulseKey: s.treePulseKey + 1 }));
@@ -353,6 +358,7 @@ export const useTxStore = create<TxStore>((set, get) => ({
           return;
         }
       }
+      removeFromFocusList(id);
       await get().loadHistory();
       set((s) => ({ treePulseKey: s.treePulseKey + 1 }));
       showToast("已完成", {
@@ -377,6 +383,7 @@ export const useTxStore = create<TxStore>((set, get) => ({
       archived_at: now,
     });
     set((s) => ({ active: s.active.filter((x) => x.id !== id) }));
+    removeFromFocusList(id);
     await get().loadHistory();
     set((s) => ({ treePulseKey: s.treePulseKey + 1 }));
     showToast("已完成", {
@@ -414,6 +421,7 @@ export const useTxStore = create<TxStore>((set, get) => ({
       time_slot: rule.defaultSlot,
     });
     set((s) => ({ active: s.active.map((x) => (x.id === id ? updated : x)) }));
+    removeFromFocusList(id);
     showToast("已跳过今日", {
       label: "撤销",
       onClick: async () => {
@@ -495,6 +503,9 @@ export const useTxStore = create<TxStore>((set, get) => ({
       );
     }
 
+    if (dayKey === todayKey && updatedHabit && !isHabitDueToday(updatedHabit, todayKey)) {
+      removeFromFocusList(habit.id);
+    }
     set((s) => ({
       history: nextHistory,
       active: updatedHabit
