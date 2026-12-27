@@ -4,6 +4,41 @@
 
 ---
 
+## 1.6.0（2026-12-27）
+
+本次为 **全站 UI 统一收口与交互精修**：统一 5 档字号体系、共享 UI 原语与全站 19 个弹窗规范；升级主题微缩预览卡、紧凑双列编辑弹窗与转习惯开关、惯性鼓轮时间选择器、可拖拽 24h 时段分界线滑块，以及无闪烁实感空槽拖拽系统；同时回归独立微卡片事务条并优化 `Next Actions` 窄栏元信息防截断。零数据库迁移，兼容既有全部数据与业务流程。
+
+### 优化
+- **5 档字号与设计令牌统一（`src/styles/index.css`、`src/styles/reminder.css`）**：
+  - 删除旧 7 档 `--text-*` 字号变量，全站统一收口为 `--fs-xs`（`12px`）/ `--fs-base`（`14px`）/ `--fs-lg`（`16px`）/ `--fs-2xl`（`22px`）/ `--fs-hero`（`32px`）。
+  - 清理过渡期死样式（`.sub-panel`、`--bg-panel-tint`、`.empty`、`.shortcut-tip`、旧分段器、旧胶囊 `.focus-drop`、`.trash-list` / `.trash-meta`、重复 `.brand` 定义），全站残留 Emoji 替换为线性 SVG 图标集。
+- **全站列表视图与事务条重做（`src/components/common/*`、`src/styles/index.css`）**：
+  - 新增 `ViewHeader`、`IconButton`、`SegmentedControl`、`EmptyState`、`BatchBar`、`ConfirmModal` 与线性 SVG `Icon` 原语；统一 5 个列表视图与 `Habits` / `Stats` / `历史（History）` 外壳。
+  - 采用无外框独立微卡片（单条 `--bg-surface` + `1px` 细边框、`8px` 间距），去掉 9% 整行彩底，仅 `p4/p5` 保留左侧 `2.5px` 低饱和细色条；未完成勾选框常驻占位并平时调淡，悬停/聚焦时提亮。
+  - `Next Actions` 容器内增加 `10px 12px` 呼吸内边距与 `--bg-elevated` 微卡片分层，并保住右侧元信息（期限/提醒/来源）不被挤扁截断，仅对长标题省略号截断。
+- **全站 19 弹窗收口与体验升级**：
+  - 统一 Footer 左右分工（危险/重置靠左，取消 + 主按钮靠右），Footer 内 `.btn-ghost` 与 `.btn-danger-ghost` 改为真正无边框幽灵按钮。
+  - `DeleteSubtreeModal` 与 `App` 内 3 处内联确认（清空数据、导入备份、关闭 NowTree）统一迁移至 `ConfirmModal`（禁点遮罩关闭，关闭确认支持 `Esc`/`×` 仅取消关闭）。
+  - `TransactionForm` 优先级改为数字 `1–5` + 低饱和色点；提醒入口换用线性日历 SVG；`EditModal` 改为紧凑双列属性网格，并将「重复」改为开关（开启即切入习惯编辑态，自动隐藏无关字段）。
+  - `TimeWheel` 重构为 3D 弧面惯性鼓轮，支持快滚渐进加速、慢滚精准 1 格、鼠标拖拽抛甩与 `+15分 / +1小时 / 整点` 快捷预设；过去时间提示改为外部悬浮气泡（平时零留白、零抖动）。
+  - `ThemeModal` 升级为微缩应用窗口 SVG 预览卡（`<clipPath>` 精准 50/50 裁切「跟随系统」）。
+  - `SettingsModal` 改为单层细分割线列表；`SlotBoundsModal` 升级为带底部 `00–24` 刻度与色块内时长的 24h 可拖拽分界线滑块（浅色手柄优化）；`WeeklyReviewModal` 与 `ReminderPersonalizationModal` 统一使用 `SegmentedControl` 与屏幕四角示意图；移除全部 7 处 `.shortcut-tip` 与 `DataModal` 旧词「回收站」。
+  - 修复 `HabitDetailModal` 缺失的 `.modal-habit-*` 样式定义；`UpdateModal` 移除内联 margin 并对齐 Footer。
+- **拖拽系统与防闪烁修复（`src/hooks/dragUtils.ts`、`src/hooks/useListDrag.ts`、`src/components/NextView.tsx`、`src/components/DragGhost.tsx`）**：
+  - 采用紧凑无旋转高反差拖拽浮层卡片（显示标题与期限/「移动中」徽标），底部删除投递口悬停切换语义红 `--danger`。
+  - 落点采用真实 `38px` 实感空槽让位（方案 C），通过 `unshiftRowRects` 扣除空槽偏移并归一化 `(上一行, bottom)` → `(下一行, top)`，彻底消除接缝微移闪烁。
+
+### 工程
+- 测试：在 `src/hooks/dragUtils.test.ts` 补充 `unshiftRowRects` 单测；全量测试提升至 `18/18` 文件，`215/215` 用例。
+- 版本号同步更新至 `1.6.0`（`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src/App.tsx`、`src-tauri/Cargo.lock`）。
+- 四项自检：`npx tsc --noEmit`、`npm test`、`npm run build`、`cargo build --manifest-path src-tauri/Cargo.toml` 全部通过。
+
+### 已知限制
+- `ConvertModal` / `EditModal` 中的「父事务」下拉框仍使用原生 `<select>`，项目数量较多时展开高度由 Windows WebView2 控制。
+- `归档（Archive）` 工具栏入口继续保持隐藏（`showClean = false`）。
+
+---
+
 ## 1.5.1（2026-12-24）
 
 本次为 **最小启动悬浮窗修复版本**：修复拖入最小启动的习惯在主窗口完成/跳过或跨零点后再次自动出现的残留问题，并同步修复一条既有测试的日期漂移问题。

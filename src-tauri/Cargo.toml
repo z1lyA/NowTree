@@ -1,6 +1,6 @@
 [package]
 name = "nowtree"
-version = "1.5.1"
+version = "1.6.0"
 description = "NowTree - 个人事务管理系统"
 edition = "2021"
 
