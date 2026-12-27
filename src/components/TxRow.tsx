@@ -1,16 +1,10 @@
-// 0.1.20：把三个列表视图里「几乎一模一样」的事务行渲染收敛到此处。
-// 抽三块：
-//   - TxGutter：左侧勾选框（多选 sel-box / 完成 done-box）
-//   - TxMain：行主体（标题 / 备注 / 截止 / 提醒 / 来源，及可选的折叠箭头、进度条插槽）
-//   - TxRow：<li> 外壳，把上面两块 + 视图自定义的操作区(actions) 拼成完整一行
-// 各视图只负责「自己独有的部分」：拖拽接线(startDrag/startSlotDrag)、data-drag-idx、
-// 行 className 组合、以及视图专属按钮（加入 Next / 整理 / 子排序 …），通过 props 传入，
-// 这样已验证过的拖拽行为完全不动，只消除重复 markup。
+// 0.1.20 / 2.0：共享事务条组件。
+// 2.0 改为扁平细分隔线清单 + 双行信息层级（第 1 行标题+行尾操作，第 2 行裸排 .tx-meta 线性图标）
+// + 常规行主体可单击/Enter 编辑（data-tx-row-body，避开全局 Enter 快速新建）。
 import type { Transaction } from "../types/transaction";
-import { isDeadlineOverdue } from "../types/transaction";
-import { deadlineText } from "../utils/txText";
-import { sourceText } from "../services/transactionService";
+import { txMetaItems } from "../services/txMeta";
 import { playCheckSound } from "../utils/checkSound";
+import Icon from "./common/Icon";
 import Note from "./Note";
 import type { HTMLAttributes, ReactNode } from "react";
 
@@ -46,7 +40,11 @@ export function TxGutter({
           <input type="radio" checked={selected} onChange={() => {}} />
         </label>
       ) : (
-        <label className="done-box" title={doneDisabled ? "已完成（请使用撤销条撤回）" : "标记完成"}>
+        <label
+          className="done-box"
+          title={doneDisabled ? "已完成（请使用撤销条撤回）" : "标记完成"}
+          onClick={(e) => e.stopPropagation()}
+        >
           <input
             type="checkbox"
             checked={done}
@@ -78,38 +76,63 @@ export function TxMain({
   showMeta?: boolean; // 是否渲染截止 / 提醒（Inbox 行传 false）
   showSource?: boolean; // 是否渲染「来源」标签（next_action / Next 视图传 true）
   leadingSlot?: ReactNode; // tx-line 内、标题前的元素（如 Project 折叠箭头）
-  trailingSlot?: ReactNode; // tx-main 末尾元素（如 Project 进度条）
+  trailingSlot?: ReactNode; // tx-line 末尾元素（如 Project 进度条）
   onTitleClick?: () => void; // 点击标题的额外动作（如 Project 父项点标题展开/收起）
   expandedNoteId: number | null;
   setExpandedNoteId: (id: number | null) => void;
 }) {
+  const metaItems = txMetaItems(tx, { showMeta, showSource });
   return (
     <div className="tx-main">
       <div className="tx-line">
         {leadingSlot}
         <span
           className="tx-title"
-          onClick={(e) => {
-            e.stopPropagation();
-            onTitleClick?.();
-          }}
+          onClick={
+            onTitleClick
+              ? (e) => {
+                  e.stopPropagation();
+                  onTitleClick();
+                }
+              : undefined
+          }
         >
           {tx.title}
         </span>
+        {metaItems.length > 0 && (
+          <span className="tx-meta">
+            {metaItems.map((item) => {
+              if (item.kind === "deadline") {
+                return (
+                  <span
+                    key="deadline"
+                    className={`tx-meta-item tx-deadline${item.overdue ? " overdue" : ""}`}
+                  >
+                    <Icon name={item.overdue ? "overdue" : "deadline"} size={12} />
+                    <span>{item.text}</span>
+                  </span>
+                );
+              }
+              if (item.kind === "reminder") {
+                return (
+                  <span key="reminder" className="tx-meta-item tx-reminder">
+                    <Icon name="reminder" size={12} />
+                    <span>{item.text}</span>
+                  </span>
+                );
+              }
+              return (
+                <span key="source" className="tx-meta-item tx-source">
+                  <Icon name="source" size={12} />
+                  <span>{item.text}</span>
+                </span>
+              );
+            })}
+          </span>
+        )}
+        {trailingSlot}
       </div>
       <Note t={tx} expandedNoteId={expandedNoteId} setExpandedNoteId={setExpandedNoteId} />
-      {showMeta && tx.deadline_type !== "none" && (
-        <span className={`tx-deadline ${isDeadlineOverdue(tx) ? "overdue" : ""}`}>
-          {isDeadlineOverdue(tx) ? "⚠ 注意：未完成" : `⏱ ${deadlineText(tx)}`}
-        </span>
-      )}
-      {showMeta && tx.reminder_time && (
-        <span className="tx-reminder">🔔 {tx.reminder_time.replace("T", " ")}</span>
-      )}
-      {showSource && sourceText(tx) && (
-        <span className="tx-source">{sourceText(tx)}</span>
-      )}
-      {trailingSlot}
     </div>
   );
 }
@@ -122,6 +145,7 @@ export interface TxRowProps {
   rowProps: HTMLAttributes<HTMLLIElement> & {
     "data-drag-idx": number;
     "data-parent-id"?: number;
+    "data-tx-row-body"?: string;
   };
   gutter: GutterMode;
   selected?: boolean;

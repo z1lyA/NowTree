@@ -17,9 +17,7 @@ import { useTxStore } from "../store/useTxStore";
 import type { Transaction } from "../types/transaction";
 import { byOrder, byPriority, byTime, byCompletion, CAT_MAP } from "../types/transaction";
 import EditModal from "./EditModal";
-import AddChildModal from "./AddChildModal";
 import AddModal from "./AddModal";
-import Fab from "./Fab";
 import { useListDrag } from "../hooks/useListDrag";
 import { showToast } from "../toast";
 import { useNoteExpand } from "../hooks/useNoteExpand";
@@ -29,6 +27,11 @@ import DragGhost from "./DragGhost";
 import ListToolbar from "./ListToolbar";
 import NextToggleButton from "./NextToggleButton";
 import DeleteSubtreeModal from "./DeleteSubtreeModal";
+import ViewHeader from "./common/ViewHeader";
+import Icon from "./common/Icon";
+import IconButton from "./common/IconButton";
+import EmptyState from "./common/EmptyState";
+import BatchBar from "./common/BatchBar";
 import { useListActions } from "../hooks/useListActions";
 import {
   childrenOf as svcChildrenOf,
@@ -42,13 +45,16 @@ import {
 // 各视图共用的常量（CATEGORIES / CAT_MAP）已收敛到 types/transaction.ts（0.1.20）。
 
 export default function ProjectListView() {
-  const { active, loading, error, loadActive, updateTx, toggleComplete, deleteTx, reorder, restoreSnapshots } =
+  const { active, loading, error, loadActive, addChild, updateTx, toggleComplete, deleteTx, reorder, restoreSnapshots } =
     useTxStore();
   const [editing, setEditing] = useState<Transaction | null>(null);
   // 0.1.16：子事务编辑隐藏「类型」——记录当前编辑项是否为子事务
   const [editingChild, setEditingChild] = useState(false);
-  // 0.1.16：批量添加子事项——当前正在批量添加的父事务 id（null 表示未开启）
-  const [batchFor, setBatchFor] = useState<number | null>(null);
+  // 2.0：行内快速添加子事项（取代弹出全字段 AddChildModal，点行编辑补属性）
+  const [inlineAddFor, setInlineAddFor] = useState<number | null>(null);
+  const [inlineDraft, setInlineDraft] = useState("");
+  const inlineInputRef = useRef<HTMLInputElement>(null);
+  const inlineSubmittingRef = useRef(false);
   // 1.1.11：带子树 Project 删除确认目标（单条或批量删除共用）
   const [pendingDelete, setPendingDelete] = useState<
     | { kind: "single"; tx: Transaction; count: number }
@@ -61,7 +67,7 @@ export default function ProjectListView() {
   // 0.1.16：子事务折叠——记录已展开的父事务 id（默认空 = 全部收起）
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
   const childSortRef = useRef<HTMLDivElement>(null);
-  const { dragId, overIdx, overHalf, dragPos, startDrag } = useListDrag();
+  const { dragId, overIdx, overHalf, dragPos, startDrag, consumeJustDragged } = useListDrag();
   // 0.1.16：备注展开/收起（全局落在外自动收起）
   const { expandedNoteId, setExpandedNoteId, containerRef } = useNoteExpand();
 
@@ -75,6 +81,61 @@ export default function ProjectListView() {
     window.addEventListener("nowtree:quick-add", h);
     return () => window.removeEventListener("nowtree:quick-add", h);
   }, []);
+
+  // 2.0：开启行内添加后自动聚焦输入框
+  useEffect(() => {
+    if (inlineAddFor != null) {
+      inlineInputRef.current?.focus();
+    }
+  }, [inlineAddFor]);
+
+  function openInlineAdd(parentId: number) {
+    setExpanded((prev) => {
+      if (prev.has(parentId)) return prev;
+      const n = new Set(prev);
+      n.add(parentId);
+      return n;
+    });
+    setInlineDraft("");
+    setInlineAddFor(parentId);
+  }
+
+  async function submitInlineAdd(parentId: number) {
+    const title = inlineDraft.trim();
+    if (!title) {
+      setInlineAddFor(null);
+      return;
+    }
+    if (inlineSubmittingRef.current) return;
+    inlineSubmittingRef.current = true;
+    try {
+      await addChild(parentId, { title, priority: 1, deadline_type: "none" });
+      setInlineDraft("");
+      inlineInputRef.current?.focus();
+    } finally {
+      inlineSubmittingRef.current = false;
+    }
+  }
+
+  async function handleInlinePaste(parentId: number, e: React.ClipboardEvent<HTMLInputElement>) {
+    const text = e.clipboardData.getData("text");
+    if (!/\r?\n/.test(text)) return;
+    e.preventDefault();
+    const lines = text.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    if (lines.length === 0) return;
+    if (inlineSubmittingRef.current) return;
+    inlineSubmittingRef.current = true;
+    try {
+      for (const title of lines) {
+        await addChild(parentId, { title, priority: 1, deadline_type: "none" });
+      }
+      setInlineDraft("");
+      showToast(`已添加 ${lines.length} 条子事项`);
+      inlineInputRef.current?.focus();
+    } finally {
+      inlineSubmittingRef.current = false;
+    }
+  }
 
   // 点击外部关闭子排序下拉
   useEffect(() => {
@@ -111,6 +172,19 @@ export default function ProjectListView() {
     selectAll,
     clearSel,
   } = useSelection({ items: allProjectItems });
+
+  // 2.0：按 Esc 退出按需多选态
+  useEffect(() => {
+    if (!selMode) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !document.querySelector(".modal-overlay")) {
+        setSelected(new Set());
+        setSelMode(false);
+      }
+    };
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
+  }, [selMode, setSelected, setSelMode]);
 
   async function applySort(mode: "priority" | "time" | "completion") {
     const sorted = [...projects].sort((a, b) => {
@@ -282,51 +356,49 @@ export default function ProjectListView() {
   );
 
   const DeleteButton = ({ t }: { t: Transaction }) => (
-    <button
-      className="btn-danger"
-      onClick={() => requestSingleDelete(t.id)}
-    >
-      删除
-    </button>
+    <IconButton
+      label="删除"
+      icon="delete"
+      size="sm"
+      tone="danger"
+      onClick={(e) => {
+        e.stopPropagation();
+        requestSingleDelete(t.id);
+      }}
+    />
   );
 
   return (
-    <section className="view category-view">
-      <header className="view-header">
-        <h2>Projects</h2>
-        <span className="count-badge">{projects.length}</span>
-      </header>
-      <p className="view-sub muted">
-        可拆成子事务的目标。子事务默认只在项目内显示，需要时「加入 Next」进入全局下一步。
-      </p>
+    <section className="view category-view projects-view">
+      <ViewHeader title="Projects" count={projects.length} onCreate={() => setAdding(true)}>
+        <ListToolbar
+          iconOnly
+          showSelectToggle={false}
+          showBatchBar={false}
+          selMode={selMode}
+          selectedCount={selected.size}
+          onToggleSelMode={toggleSelModeLocal}
+          showClean={false}
+          cleanDisabled={cleanCount === 0}
+          onClean={cleanCompleted}
+          onSort={applySort}
+          onMove={moveTo}
+          onSelectAll={selectAll}
+          onClearSel={clearSel}
+          onBatchDelete={requestBatchDelete}
+        />
+      </ViewHeader>
 
-      <ListToolbar
-        selMode={selMode}
-        selectedCount={selected.size}
-        onToggleSelMode={toggleSelModeLocal}
-        showClean={false}
-        cleanDisabled={cleanCount === 0}
-        onClean={cleanCompleted}
-        onSort={applySort}
-        onMove={moveTo}
-        onSelectAll={selectAll}
-        onClearSel={clearSel}
-        onBatchDelete={requestBatchDelete}
-      />
-
-      <div className="sub-panel" ref={containerRef}>
+      <div className="list-body" ref={containerRef}>
       {loading && <p className="muted">加载中…</p>}
       {error && <p className="error">出错了：{error}</p>}
 
       {!loading && projects.length === 0 && (
-        <div className="empty">
-          还没有 Project 类型的事务。
-          <br />
-          去 Inbox 把某个目标整理成 Project 吧。
-        </div>
+        <EmptyState>暂无项目</EmptyState>
       )}
 
-      <ul className="tx-list">
+      {projectsOrdered.length > 0 && (
+      <ul className="tx-list tx-panel">
         {projectsOrdered.map((p) => {
           const kids = childrenOf(p.id);
           // 0.1.13：父事务完成态由子事务派生——全部子事务完成则父项视为完成，
@@ -343,7 +415,12 @@ export default function ProjectListView() {
               key={p.id}
               data-drag-idx={p.id}
               data-parent-id={p.id}
-              title={selMode ? "点击整行选中/取消" : "长按可拖动排序（含子父项仅可排序，无子父项可拖去改类别）"}
+              data-tx-row-body=""
+              tabIndex={0}
+              role="button"
+              aria-expanded={isExpanded}
+              aria-label={p.title}
+              title={selMode ? "点击整行选中/取消" : "单击编辑，点左侧箭头展开/收起，长按拖拽，Ctrl+点击多选"}
               className={
                 pClass + " draggable-row" +
                 (selMode ? " sel-clickable" : "") +
@@ -356,8 +433,6 @@ export default function ProjectListView() {
               onPointerDown={(e) => {
                 if (selMode) return;
                 startDrag(e, p.id, projectsOrdered.map((x) => x.id), reorder, {
-                  // 1.1.3：含子父事务也允许跨类别拖拽——松手到其它类别时由 parentCatTarget
-                  // 把整棵子树释放进回收站（此前仅无子父事务可跨类别，含子父事务只能排序）。
                   allowCrossCat: true,
                   onCatTarget: parentCatTarget,
                   disabled: parentDone,
@@ -366,9 +441,35 @@ export default function ProjectListView() {
                 });
               }}
               onClick={(e) => {
+                if (consumeJustDragged()) return;
+                if ((e.ctrlKey || e.metaKey) && !selMode) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setSelMode(true);
+                  setSelected(new Set([p.id]));
+                  return;
+                }
                 if (selMode) {
                   e.stopPropagation();
                   toggleSel(p.id);
+                  return;
+                }
+                if ((e.target as HTMLElement).closest("button, input, textarea, select, a, label, [data-note-id]")) {
+                  return;
+                }
+                setEditingChild(false);
+                setEditing(p);
+              }}
+              onKeyDown={(e) => {
+                if (e.target !== e.currentTarget) return;
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (selMode) toggleSel(p.id);
+                  else {
+                    setEditingChild(false);
+                    setEditing(p);
+                  }
                 }
               }}
             >
@@ -384,15 +485,24 @@ export default function ProjectListView() {
                   showMeta={true}
                   expandedNoteId={expandedNoteId}
                   setExpandedNoteId={setExpandedNoteId}
-                  onTitleClick={() => toggleExpand(p.id)}
                   leadingSlot={
-                    <span
+                    <button
+                      type="button"
                       className="tx-caret"
+                      aria-label={isExpanded ? "收起子事务" : "展开子事务"}
+                      aria-expanded={isExpanded}
                       title={isExpanded ? "收起子事务" : "展开子事务"}
-                      onClick={(e) => { e.stopPropagation(); toggleExpand(p.id); }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleExpand(p.id);
+                      }}
                     >
-                      {isExpanded ? "▾" : "▸"}
-                    </span>
+                      <Icon
+                        name="chevron"
+                        size={14}
+                        className={isExpanded ? "tx-caret-icon expanded" : "tx-caret-icon"}
+                      />
+                    </button>
                   }
                   trailingSlot={
                     kids.length > 0 ? (() => {
@@ -410,7 +520,7 @@ export default function ProjectListView() {
                             />
                           </div>
                           <span className="proj-progress-text">
-                            事务健康度 {doneKids}/{kids.length} 完成
+                            {doneKids}/{kids.length}
                           </span>
                         </div>
                       );
@@ -419,37 +529,43 @@ export default function ProjectListView() {
                 />
 
                 {!selMode && (
-                  <div className="project-actions">
+                  <div className="project-actions tx-actions">
                     {/* 0.1.13：对当前父事务的子事务单独排序 */}
                     {kids.length > 0 && (
                       <div
                         className="dropdown"
                         ref={childSortFor === p.id ? childSortRef : undefined}
                       >
-                        <button
-                          className="btn-ghost dropdown-toggle"
-                          onClick={() => setChildSortFor((v) => (v === p.id ? null : p.id))}
-                          title="对子事务排序"
-                        >
-                          子排序
-                        </button>
+                        <IconButton
+                          label="子排序"
+                          icon="sort"
+                          size="sm"
+                          active={childSortFor === p.id}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setChildSortFor((v) => (v === p.id ? null : p.id));
+                          }}
+                        />
                         {childSortFor === p.id && (
                           <div className="dropdown-menu">
                             <button
+                              type="button"
                               className="dropdown-item"
-                              onClick={() => sortChildren(p.id, "priority")}
+                              onClick={(e) => { e.stopPropagation(); sortChildren(p.id, "priority"); }}
                             >
                               按优先度
                             </button>
                             <button
+                              type="button"
                               className="dropdown-item"
-                              onClick={() => sortChildren(p.id, "time")}
+                              onClick={(e) => { e.stopPropagation(); sortChildren(p.id, "time"); }}
                             >
                               按时间
                             </button>
                             <button
+                              type="button"
                               className="dropdown-item"
-                              onClick={() => sortChildren(p.id, "completion")}
+                              onClick={(e) => { e.stopPropagation(); sortChildren(p.id, "completion"); }}
                             >
                               按完成情况
                             </button>
@@ -457,21 +573,22 @@ export default function ProjectListView() {
                         )}
                       </div>
                     )}
-                    <button className="btn-ghost" onClick={() => { setEditingChild(false); setEditing(p); }}>
-                      编辑
-                    </button>
-                    {/* 0.1.16：「加子步骤」改为「批量添加子事项」 */}
-                    <button className="btn-ghost" onClick={() => setBatchFor(p.id)}>
-                      批量添加子事项
-                    </button>
+                    <IconButton
+                      label="添加子事项"
+                      icon="add"
+                      size="sm"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openInlineAdd(p.id);
+                      }}
+                    />
                     {parentDone && <DeleteButton t={p} />}
                   </div>
                 )}
               </div>
 
-              {/* 0.1.16：子列表作为父 li 的直接子节点（非 tx-main 内），
-                  展开时占满整行宽度，拉到最右边 */}
-              {isExpanded && kids.length > 0 && (
+              {/* 0.1.16 / 2.0：子列表作为父 li 的直接子节点，展开时沿细引导竖线缩进 */}
+              {isExpanded && (kids.length > 0 || inlineAddFor === p.id) && (
                 <ul className="tx-children">
                   {kids.map((c) => {
                     const cClass =
@@ -493,7 +610,11 @@ export default function ProjectListView() {
                         }
                         rowProps={{
                           "data-drag-idx": c.id,
-                          title: selMode ? "点击整行选中/取消" : "长按可拖动排序、改父或改类别",
+                          "data-tx-row-body": "",
+                          tabIndex: 0,
+                          role: "button",
+                          "aria-label": c.title,
+                          title: selMode ? "点击整行选中/取消" : "单击编辑，长按拖拽，Ctrl+点击多选",
                           onPointerDown: (e) => {
                             e.stopPropagation();
                             if (selMode) return;
@@ -510,9 +631,34 @@ export default function ProjectListView() {
                             });
                           },
                           onClick: (e) => {
+                            e.stopPropagation();
+                            if (consumeJustDragged()) return;
+                            if ((e.ctrlKey || e.metaKey) && !selMode) {
+                              e.preventDefault();
+                              setSelMode(true);
+                              setSelected(new Set([c.id]));
+                              return;
+                            }
                             if (selMode) {
-                              e.stopPropagation();
                               toggleSel(c.id);
+                              return;
+                            }
+                            if ((e.target as HTMLElement).closest("button, input, textarea, select, a, label, [data-note-id]")) {
+                              return;
+                            }
+                            setEditingChild(true);
+                            setEditing(c);
+                          },
+                          onKeyDown: (e) => {
+                            if (e.target !== e.currentTarget) return;
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              if (selMode) toggleSel(c.id);
+                              else {
+                                setEditingChild(true);
+                                setEditing(c);
+                              }
                             }
                           },
                         }}
@@ -529,41 +675,76 @@ export default function ProjectListView() {
                         setExpandedNoteId={setExpandedNoteId}
                         actions={
                           !selMode ? (
-                            <>
-                              <button
-                                className="btn-ghost"
-                                onClick={() => { setEditingChild(true); setEditing(c); }}
-                              >
-                                编辑
-                              </button>
-                              <NextToggleButton t={c} />
+                            <div className="tx-actions">
+                              <NextToggleButton t={c} iconOnly />
                               {c.status === "completed" && <DeleteButton t={c} />}
-                            </>
+                            </div>
                           ) : null
                         }
                       />
                     );
                   })}
+                  {inlineAddFor === p.id && (
+                    <li
+                      className="tx-child tx-child-inline-add"
+                      onClick={(e) => e.stopPropagation()}
+                      onPointerDown={(e) => e.stopPropagation()}
+                    >
+                      <Icon name="add" size={14} className="tx-inline-add-icon" />
+                      <input
+                        ref={inlineInputRef}
+                        type="text"
+                        className="tx-inline-add-input"
+                        placeholder="输入子事项，回车添加，可粘贴多行（Esc 收起）"
+                        value={inlineDraft}
+                        onChange={(e) => setInlineDraft(e.target.value)}
+                        onPaste={(e) => void handleInlinePaste(p.id, e)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            void submitInlineAdd(p.id);
+                          } else if (e.key === "Escape") {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setInlineDraft("");
+                            setInlineAddFor(null);
+                          }
+                        }}
+                        onBlur={() => {
+                          if (!inlineDraft.trim() && !inlineSubmittingRef.current) {
+                            setInlineAddFor(null);
+                          }
+                        }}
+                      />
+                    </li>
+                  )}
                 </ul>
               )}
             </li>
           );
         })}
       </ul>
-      </div>
-      {editing && (
-        <EditModal tx={editing} hideCategory={editingChild} onClose={() => setEditing(null)} />
       )}
-      {batchFor != null && (
-        <AddChildModal
-          parentId={batchFor}
-          batch
-          onAdded={() => {}}
-          onClose={() => setBatchFor(null)}
+      </div>
+
+      {selMode && (
+        <BatchBar
+          count={selected.size}
+          onSelectAll={selectAll}
+          onCancel={() => {
+            clearSel();
+            setSelMode(false);
+          }}
+          onMove={moveTo}
+          onDelete={requestBatchDelete}
         />
       )}
 
-      <Fab label="新增 Project 事务" onClick={() => setAdding(true)} />
+      {editing && (
+        <EditModal tx={editing} hideCategory={editingChild} onClose={() => setEditing(null)} />
+      )}
+
       {adding && (
         <AddModal category="project" onClose={() => setAdding(false)} />
       )}

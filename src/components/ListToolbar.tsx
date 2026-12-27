@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Category } from "../types/transaction";
 import { CATEGORIES, CATEGORY_LABELS } from "../types/transaction";
+import Icon from "./common/Icon";
 
 type SortKey = "priority" | "time" | "completion";
 
@@ -38,9 +39,10 @@ export interface ListToolbarProps {
 
   // 视图专属区域（如 Inbox 的「批量转换」按钮）
   extra?: ReactNode;
-  // 1.3.3：极简图标模式（Next 顶栏使用 ghost 线性图标簇）
+  // 1.3.3：极简图标模式（2.0 全列表顶栏使用 ghost 线性图标簇）
   iconOnly?: boolean;
   showSelectToggle?: boolean;
+  showBatchBar?: boolean; // 2.0：由视图改用共享 BatchBar 时传 false
   leadingExtra?: ReactNode;
 }
 
@@ -63,6 +65,7 @@ export default function ListToolbar({
   extra,
   iconOnly = false,
   showSelectToggle = true,
+  showBatchBar = true,
   leadingExtra,
 }: ListToolbarProps) {
   const sortRef = useRef<HTMLDivElement>(null);
@@ -120,13 +123,7 @@ export default function ListToolbar({
             title="排序"
             aria-label="排序"
           >
-            {iconOnly ? (
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-                <path d="M3 6h18M7 12h10M11 18h2" />
-              </svg>
-            ) : (
-              "排序"
-            )}
+            {iconOnly ? <Icon name="sort" size={16} /> : "排序"}
           </button>
           {sortOpen && (
             <div className="dropdown-menu">
@@ -151,18 +148,11 @@ export default function ListToolbar({
           title={selMode ? "退出多选" : "多选"}
           aria-label={selMode ? "退出多选" : "多选"}
         >
-          {iconOnly ? (
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-              <rect x="4" y="5" width="6" height="6" rx="1.5" />
-              <path d="M14 8h6M4 17l2 2 4-4M14 17h6" />
-            </svg>
-          ) : (
-            selMode ? "退出多选" : "多选"
-          )}
+          {iconOnly ? <Icon name="select" size={16} /> : (selMode ? "退出多选" : "多选")}
         </button>
       )}
 
-      {selMode && (
+      {showBatchBar && selMode && (
         <div className={iconOnly ? "batch-bar batch-bar-floating" : "batch-bar"}>
           {iconOnly && (
             <>

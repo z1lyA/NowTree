@@ -19,6 +19,8 @@ import { isHabitDueToday, isHabitTx } from "../services/habitService";
 import { addToFocusList } from "../utils/focusList";
 import EditModal from "./EditModal";
 import AddModal from "./AddModal";
+import HabitDetailModal from "./HabitDetailModal";
+import HabitFormModal from "./HabitFormModal";
 import { showToast } from "../toast";
 import { useNoteExpand } from "../hooks/useNoteExpand";
 import { useSelection } from "../hooks/useSelection";
@@ -26,6 +28,8 @@ import { useListActions } from "../hooks/useListActions";
 import TxRow from "./TxRow";
 import DragGhost from "./DragGhost";
 import ListToolbar from "./ListToolbar";
+import ViewHeader from "./common/ViewHeader";
+import BatchBar from "./common/BatchBar";
 import {
   LONG_PRESS_MS,
   AUTOSCROLL_EDGE_PX,
@@ -74,8 +78,10 @@ export default function NextView({
   setOpenSlot: (s: TimeSlot | null) => void;
   focusOpen?: boolean;
 }) {
-  const { active, todayKey, loadActive, updateTx, toggleComplete, skipHabit, deleteTx, reorderNext, restoreSnapshots } = useTxStore();
+  const { active, history, todayKey, loadActive, loadHistory, updateTx, toggleComplete, skipHabit, deleteTx, reorderNext, restoreSnapshots } = useTxStore();
   const [editing, setEditing] = useState<Transaction | null>(null);
+  const [detailHabitId, setDetailHabitId] = useState<number | null>(null);
+  const [editingHabit, setEditingHabit] = useState<Transaction | null>(null);
   const [adding, setAdding] = useState(false);
   const { expandedNoteId, setExpandedNoteId, containerRef } = useNoteExpand();
 
@@ -98,7 +104,8 @@ export default function NextView({
 
   useEffect(() => {
     if (active.length === 0) loadActive();
-  }, [active.length, loadActive]);
+    void loadHistory();
+  }, [active.length, loadActive, loadHistory]);
 
   // 监听全局「快速新增」事件（App 在按 Enter 时派发）→ 打开新增 Next 弹窗
   useEffect(() => {
@@ -237,25 +244,27 @@ export default function NextView({
     [items, deleteTx, restoreSnapshots],
   );
 
-  // 1.3.0：Next 中习惯只允许「跳过今日」，关闭编辑入口（编辑/删除统一在习惯页）
+  // 2.0：常规行尾清空（单击整行编辑）；习惯行 hover/focus 留「跳过今日」
   const renderRowActions = (t: Transaction) => {
     if (selMode || dragId != null) return null;
     if (isHabitTx(t)) {
       return (
-        <button
-          className="btn-ghost"
-          onClick={() => void skipHabit(t.id)}
-          title="今天不做，隐身到下次到期日"
-        >
-          跳过今日
-        </button>
+        <div className="tx-actions">
+          <button
+            type="button"
+            className="tx-action-text"
+            onClick={(e) => {
+              e.stopPropagation();
+              void skipHabit(t.id);
+            }}
+            title="今天不做，隐身到下次到期日"
+          >
+            跳过今日
+          </button>
+        </div>
       );
     }
-    return (
-      <button className="btn-ghost" onClick={() => setEditing(t)}>
-        编辑
-      </button>
-    );
+    return null;
   };
 
   // ===== 拖拽：长按后在同栏内拖动排序；或拖到其它时段/左栏改分配 =====
@@ -700,6 +709,15 @@ export default function NextView({
   // 拖拽浮层要显示的事务（仅拖动中）
   const dragTx = dragId != null ? items.find((t) => t.id === dragId) ?? null : null;
 
+  const openRow = (t: Transaction) => {
+    if (isHabitTx(t)) setDetailHabitId(t.id);
+    else setEditing(t);
+  };
+
+  const detailHabit = detailHabitId != null
+    ? active.find((x) => x.id === detailHabitId) ?? null
+    : null;
+
   const renderTxRow = (t: Transaction) => (
     <TxRow
       key={t.id}
@@ -716,7 +734,11 @@ export default function NextView({
       }
       rowProps={{
         "data-drag-idx": t.id,
-        title: selMode ? "点击整行选中/取消" : "长按拖动排序，Ctrl+点击进入多选",
+        "data-tx-row-body": "",
+        tabIndex: 0,
+        role: "button",
+        "aria-label": t.title,
+        title: selMode ? "点击整行选中/取消" : "单击编辑，长按拖拽，Ctrl+点击多选",
         onPointerDown: (e) => startSlotDrag(e, t.id),
         onClick: (e) => {
           if (justDraggedRef.current) {
@@ -729,7 +751,23 @@ export default function NextView({
             setSelected(new Set([t.id]));
             return;
           }
-          if (selMode) toggleSel(t.id);
+          if (selMode) {
+            toggleSel(t.id);
+            return;
+          }
+          if ((e.target as HTMLElement).closest("button, input, textarea, select, a, label, [data-note-id]")) {
+            return;
+          }
+          openRow(t);
+        },
+        onKeyDown: (e) => {
+          if (e.target !== e.currentTarget) return;
+          if (e.key === "Enter") {
+            e.preventDefault();
+            e.stopPropagation();
+            if (selMode) toggleSel(t.id);
+            else openRow(t);
+          }
         },
       }}
       gutter={selMode ? "sel" : "done"}
@@ -747,62 +785,54 @@ export default function NextView({
 
   return (
     <section className="view next-view">
-      <header className="view-header next-header">
-        <div className="next-header-left">
-          <h2>Next Actions</h2>
-          <span className="count-badge">{left.length + slotTotal}</span>
-        </div>
-        <div className="next-header-actions">
-          <ListToolbar
-            iconOnly
-            showSelectToggle={false}
-            leadingExtra={
-              <button
-                type="button"
-                className={`icon-btn ${focusOpen ? "active" : ""}`}
-                onClick={() => {
-                  if (focusOpen) {
-                    void invoke("close_focus_window").catch(() => {});
-                  } else {
-                    void invoke("open_focus_window").catch((e) =>
-                      showToast("最小启动窗口打开失败：" + String(e)),
-                    );
-                  }
-                }}
-                title="最小启动"
-                aria-label="最小启动"
-              >
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-                  <path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
-                </svg>
-              </button>
-            }
-            selMode={selMode}
-            selectedCount={selected.size}
-            onToggleSelMode={toggleSelModeLocal}
-            showClean={false}
-            cleanDisabled={cleanCount === 0}
-            onClean={cleanCompleted}
-            onSort={applySort}
-            onMove={moveTo}
-            selectAllTitle="仅选中未分配时段的事务"
-            onSelectAll={selectAll}
-            onClearSel={() => {
-              clearSel();
-              setSelMode(false);
-            }}
-            onBatchDelete={batchDelete}
-          />
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={() => setAdding(true)}
-            title="新增 Next 事务（快捷键 Enter）"
-          >
-            ＋ 新建
-          </button>
-        </div>
-      </header>
+      <ViewHeader
+        title="Next Actions"
+        count={left.length + slotTotal}
+        onCreate={() => setAdding(true)}
+        className="next-header"
+      >
+        <ListToolbar
+          iconOnly
+          showSelectToggle={false}
+          showBatchBar={false}
+          leadingExtra={
+            <button
+              type="button"
+              className={`icon-btn ${focusOpen ? "active" : ""}`}
+              onClick={() => {
+                if (focusOpen) {
+                  void invoke("close_focus_window").catch(() => {});
+                } else {
+                  void invoke("open_focus_window").catch((e) =>
+                    showToast("最小启动窗口打开失败：" + String(e)),
+                  );
+                }
+              }}
+              title="最小启动"
+              aria-label="最小启动"
+            >
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                <path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+              </svg>
+            </button>
+          }
+          selMode={selMode}
+          selectedCount={selected.size}
+          onToggleSelMode={toggleSelModeLocal}
+          showClean={false}
+          cleanDisabled={cleanCount === 0}
+          onClean={cleanCompleted}
+          onSort={applySort}
+          onMove={moveTo}
+          selectAllTitle="仅选中未分配时段的事务"
+          onSelectAll={selectAll}
+          onClearSel={() => {
+            clearSel();
+            setSelMode(false);
+          }}
+          onBatchDelete={batchDelete}
+        />
+      </ViewHeader>
 
       <div className="next-split" ref={containerRef}>
         <section className={`next-left ${overSlot === "left" ? "drop-over" : ""}`} data-left-list>
@@ -839,9 +869,6 @@ export default function NextView({
             </div>
             <ul className="tx-list">
               {slotItems[activeSlot].map(renderTxRow)}
-              {slotItems[activeSlot].length === 0 && (
-                <li className="next-empty muted">把任务拖到这里</li>
-              )}
             </ul>
           </div>
 
@@ -879,6 +906,20 @@ export default function NextView({
         </section>
       </div>
 
+      {selMode && (
+        <BatchBar
+          count={selected.size}
+          onSelectAll={selectAll}
+          selectAllTitle="仅选中未分配时段的事务"
+          onCancel={() => {
+            clearSel();
+            setSelMode(false);
+          }}
+          onMove={moveTo}
+          onDelete={batchDelete}
+        />
+      )}
+
       {editing && (
         <EditModal
           tx={editing}
@@ -888,11 +929,29 @@ export default function NextView({
         />
       )}
 
+      {detailHabit && (
+        <HabitDetailModal
+          habit={detailHabit}
+          history={history}
+          onClose={() => setDetailHabitId(null)}
+          onEdit={() => {
+            setEditingHabit(detailHabit);
+            setDetailHabitId(null);
+          }}
+        />
+      )}
+
+      {editingHabit && (
+        <HabitFormModal
+          habit={editingHabit}
+          onClose={() => setEditingHabit(null)}
+        />
+      )}
+
       {adding && (
         <AddModal category="next_action" onClose={() => setAdding(false)} />
       )}
 
-      {/* 0.1.20：拖拽浮层收敛为共享 DragGhost */}
       <DragGhost tx={dragTx} pos={dragPos} />
     </section>
   );

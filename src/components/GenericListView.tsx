@@ -20,18 +20,9 @@ import {
   byCompletion,
 } from "../types/transaction";
 
-// 各视图共用的常量（CATEGORIES / CAT_MAP）已收敛到 types/transaction.ts（0.1.20）。
-const CATEGORY_HINTS: Record<Category, string> = {
-  next_action: "立刻能做的下一步，按优先级推进。",
-  project: "需要多步推进的目标，可拆成子事务。",
-  waiting: "在等别人或外部条件，设了时间要求到期会自动进 Next，记得定期回顾别漏掉。",
-  someday: "也许将来想做，先记着，不占用当下精力。",
-};
-
 import EditModal from "./EditModal";
 import AddModal from "./AddModal";
 import ConvertModal from "./ConvertModal";
-import Fab from "./Fab";
 import { TxGutter, TxMain } from "./TxRow";
 import DragGhost from "./DragGhost";
 import { useListDrag } from "../hooks/useListDrag";
@@ -42,6 +33,10 @@ import { useListActions } from "../hooks/useListActions";
 import { buildCategoryPatch, canShowInNext, mergeSnapshotsForRestore, nextTogglePatch } from "../services/transactionService";
 import ListToolbar from "./ListToolbar";
 import NextToggleButton from "./NextToggleButton";
+import ViewHeader from "./common/ViewHeader";
+import IconButton from "./common/IconButton";
+import EmptyState from "./common/EmptyState";
+import BatchBar from "./common/BatchBar";
 
 type ListViewMode = "inbox" | Category;
 
@@ -73,7 +68,7 @@ export default function GenericListView({ mode }: GenericListViewProps) {
   // Inbox 批量转换队列（0.1.13）
   const [batchQueue, setBatchQueue] = useState<Transaction[]>([]);
   const [batchIdx, setBatchIdx] = useState(0);
-  const { dragId, overIdx, overHalf, dragPos, startDrag } = useListDrag();
+  const { dragId, overIdx, overHalf, dragPos, startDrag, consumeJustDragged } = useListDrag();
   const { expandedNoteId, setExpandedNoteId, containerRef } = useNoteExpand();
 
   // 数据源：inbox 模式取 store.inbox；类别模式取 store.active 并按 mode 过滤
@@ -117,6 +112,19 @@ export default function GenericListView({ mode }: GenericListViewProps) {
     setSelMode(false);
     setSelected(new Set());
   }, [mode, setSelMode, setSelected]);
+
+  // 2.0：按 Esc 退出按需多选态（与 NextView 统一）
+  useEffect(() => {
+    if (!selMode) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !document.querySelector(".modal-overlay")) {
+        setSelected(new Set());
+        setSelMode(false);
+      }
+    };
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
+  }, [selMode, setSelected, setSelMode]);
 
   // 监听全局「快速新增」事件（App 在按 Enter 时派发）
   useEffect(() => {
@@ -239,170 +247,207 @@ export default function GenericListView({ mode }: GenericListViewProps) {
   );
 
   const titleText = inboxMode ? "Inbox" : CATEGORY_LABELS[mode as Category];
-  const hint = inboxMode
-    ? "把脑子里冒出来的事先丢进来，稍后再整理成正式事务；点右下角 ＋ 直接记录。"
-    : CATEGORY_HINTS[mode as Category];
 
   return (
     <section className={"view " + (inboxMode ? "inbox-view" : "category-view")}>
-      <header className="view-header">
-        <h2>{titleText}</h2>
-        <span className="count-badge">{items.length}</span>
-      </header>
-      <p className="view-sub muted">{hint}</p>
+      <ViewHeader title={titleText} count={items.length} onCreate={() => setAdding(true)}>
+        <ListToolbar
+          iconOnly
+          showSelectToggle={false}
+          showBatchBar={false}
+          selMode={selMode}
+          selectedCount={selected.size}
+          onToggleSelMode={toggleSelMode}
+          showClean={false}
+          cleanDisabled={cleanCount === 0}
+          onClean={cleanCompleted}
+          showSort={!inboxMode}
+          onSort={applySort}
+          showMove={!inboxMode}
+          onMove={moveTo}
+          onSelectAll={selectAll}
+          onClearSel={clearSel}
+          onBatchDelete={batchDelete}
+          extra={
+            inboxMode ? (
+              <>
+                <IconButton
+                  label="批量转换"
+                  title={inbox.length === 0 ? "Inbox 为空" : "批量转换"}
+                  icon="convert"
+                  onClick={startBatch}
+                  disabled={inbox.length === 0}
+                />
+                {batchQueue.length > 0 && (
+                  <>
+                    <span className="batch-progress">
+                      {Math.min(batchIdx + 1, batchQueue.length)}/{batchQueue.length}
+                    </span>
+                    <button type="button" className="btn-ghost" onClick={abortBatch}>
+                      退出批量
+                    </button>
+                  </>
+                )}
+              </>
+            ) : null
+          }
+        />
+      </ViewHeader>
 
-      <ListToolbar
-        selMode={selMode}
-        selectedCount={selected.size}
-        onToggleSelMode={toggleSelMode}
-        showClean={false}
-        cleanDisabled={cleanCount === 0}
-        onClean={cleanCompleted}
-        showSort={!inboxMode}
-        onSort={applySort}
-        showMove={!inboxMode}
-        onMove={moveTo}
-        onSelectAll={selectAll}
-        onClearSel={clearSel}
-        onBatchDelete={batchDelete}
-        extra={
-          inboxMode ? (
-            <>
-              <button
-                className="btn-ghost tb-btn"
-                onClick={startBatch}
-                disabled={inbox.length === 0}
-                title={inbox.length === 0 ? "Inbox 为空" : "依次把每条灵感整理为正式事务"}
-              >
-                批量转换
-              </button>
-              {batchQueue.length > 0 && (
-                <>
-                  <span className="batch-progress">
-                    转换中 {Math.min(batchIdx + 1, batchQueue.length)}/{batchQueue.length}
-                  </span>
-                  <button className="btn-ghost" onClick={abortBatch}>
-                    退出批量
-                  </button>
-                </>
-              )}
-            </>
-          ) : null
-        }
-      />
-
-      <div className="sub-panel" ref={containerRef}>
+      <div className="list-body" ref={containerRef}>
         {loading && <p className="muted">加载中…</p>}
         {error && <p className="error">出错了：{error}</p>}
         {!loading && items.length === 0 && (
-          <div className="empty">
-            {inboxMode
-              ? "Inbox 还是空的，点右下角 ＋ 记录第一个想法吧。"
-              : (
-                <>
-                  还没有「{CATEGORY_LABELS[mode as Category]}」类型的事务。
-                  <br />
-                  去 Inbox 整理几个，或先记下想法。
-                </>
-              )}
-          </div>
+          <EmptyState>
+            {inboxMode ? "暂无灵感记录" : `暂无 ${CATEGORY_LABELS[mode as Category]} 事务`}
+          </EmptyState>
         )}
 
-        <ul className="tx-list">
-          {ordered.map((t) => (
-            <li
-              key={t.id}
-              data-drag-idx={t.id}
-              title={selMode ? "点击整行选中/取消" : "长按可拖动排序"}
-              className={
-                "tx-item draggable-row" +
-                (selMode ? " sel-clickable" : "") +
-                (!inboxMode && t.status === "completed" ? " done" : "") +
-                (!inboxMode && t.priority != null ? ` pri-row-${t.priority}` : "") +
-                (dragId === t.id ? " dragging" : "") +
-                (overIdx === t.id && dragId !== t.id
-                  ? ` drag-over ${overHalf === "bottom" ? "drag-over-bottom" : "drag-over-top"}`
-                  : "") +
-                ((selMode && selected.has(t.id)) ? " selected" : "")
-              }
-              onPointerDown={(e) => {
-                if (selMode) return;
-                const opts = inboxMode
-                  ? { onTrash: handleTrash }
-                  : {
-                      allowCrossCat: true,
-                      onCatTarget: changeCategoryOnDrop,
-                      disabled: t.status === "completed",
-                      onDisabledPress: () => showToast("已完成事务无法拖拽"),
-                      onTrash: handleTrash,
-                      ...(t.category && canShowInNext(t.category) ? { onNext: handleShowInNext } : {}),
-                    };
-                startDrag(e, t.id, ordered.map((x) => x.id), reorder, opts);
-              }}
-              onClick={() => {
-                if (selMode) toggleSel(t.id);
-              }}
-            >
-              {/* 0.1.19 修复的占位符问题，现由 TxGutter 的 mode="none" 处理：
-                  inbox 非多选 → gutter="none" 不渲染，标题前不再留空白 */}
-              <TxGutter
-                mode={selMode ? "sel" : (!inboxMode ? "done" : "none")}
-                selected={selected.has(t.id)}
-                onToggleSelect={() => toggleSel(t.id)}
-                done={t.status === "completed"}
-                onToggleDone={() => {
-                  toggleComplete(t.id);
+        {ordered.length > 0 && (
+          <ul className="tx-list tx-panel">
+            {ordered.map((t) => (
+              <li
+                key={t.id}
+                data-drag-idx={t.id}
+                data-tx-row-body=""
+                tabIndex={0}
+                role="button"
+                aria-label={t.title}
+                title={selMode ? "点击整行选中/取消" : "单击编辑，长按拖拽，Ctrl+点击多选"}
+                className={
+                  "tx-item draggable-row" +
+                  (selMode ? " sel-clickable" : "") +
+                  (!inboxMode && t.status === "completed" ? " done" : "") +
+                  (!inboxMode && t.priority != null ? ` pri-row-${t.priority}` : "") +
+                  (dragId === t.id ? " dragging" : "") +
+                  (overIdx === t.id && dragId !== t.id
+                    ? ` drag-over ${overHalf === "bottom" ? "drag-over-bottom" : "drag-over-top"}`
+                    : "") +
+                  ((selMode && selected.has(t.id)) ? " selected" : "")
+                }
+                onPointerDown={(e) => {
+                  if (selMode) return;
+                  const opts = inboxMode
+                    ? { onTrash: handleTrash }
+                    : {
+                        allowCrossCat: true,
+                        onCatTarget: changeCategoryOnDrop,
+                        disabled: t.status === "completed",
+                        onDisabledPress: () => showToast("已完成事务无法拖拽"),
+                        onTrash: handleTrash,
+                        ...(t.category && canShowInNext(t.category) ? { onNext: handleShowInNext } : {}),
+                      };
+                  startDrag(e, t.id, ordered.map((x) => x.id), reorder, opts);
                 }}
-              />
-              <TxMain
-                tx={t}
-                showMeta={!inboxMode}
-                showSource={mode === "next_action"}
-                expandedNoteId={expandedNoteId}
-                setExpandedNoteId={setExpandedNoteId}
-              />
-              {!selMode && (!inboxMode || batchQueue.length === 0) && (
-                <div className="tx-actions">
-                  {inboxMode && (
-                    <button className="btn-ghost" onClick={() => setConverting(t)}>
-                      整理
-                    </button>
-                  )}
-                  {!inboxMode && canShowInNext(mode) && (
-                    <NextToggleButton t={t} />
-                  )}
-                  <button className="btn-ghost" onClick={() => setEditing(t)}>
-                    编辑
-                  </button>
-                  {inboxMode ? (
-                    <button
-                      className="btn-ghost"
-                      onClick={() => void handleSingleDelete(t.id)}
-                    >
-                      删除
-                    </button>
-                  ) : (
-                    t.status === "completed" && (
+                onClick={(e) => {
+                  if (consumeJustDragged()) return;
+                  if ((e.ctrlKey || e.metaKey) && !selMode) {
+                    e.preventDefault();
+                    setSelMode(true);
+                    setSelected(new Set([t.id]));
+                    return;
+                  }
+                  if (selMode) {
+                    toggleSel(t.id);
+                    return;
+                  }
+                  if ((e.target as HTMLElement).closest("button, input, textarea, select, a, label, [data-note-id]")) {
+                    return;
+                  }
+                  setEditing(t);
+                }}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (selMode) toggleSel(t.id);
+                    else setEditing(t);
+                  }
+                }}
+              >
+                <TxGutter
+                  mode={selMode ? "sel" : (!inboxMode ? "done" : "none")}
+                  selected={selected.has(t.id)}
+                  onToggleSelect={() => toggleSel(t.id)}
+                  done={t.status === "completed"}
+                  onToggleDone={() => {
+                    toggleComplete(t.id);
+                  }}
+                />
+                <TxMain
+                  tx={t}
+                  showMeta={!inboxMode}
+                  showSource={mode === "next_action"}
+                  expandedNoteId={expandedNoteId}
+                  setExpandedNoteId={setExpandedNoteId}
+                />
+                {!selMode && (!inboxMode || batchQueue.length === 0) && (
+                  <div className="tx-actions">
+                    {inboxMode && (
                       <button
-                        className="btn-danger"
-                        onClick={() => void handleSingleDelete(t.id)}
+                        type="button"
+                        className="tx-action-text"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setConverting(t);
+                        }}
                       >
-                        删除
+                        整理
                       </button>
-                    )
-                  )}
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
+                    )}
+                    {!inboxMode && canShowInNext(mode) && (
+                      <NextToggleButton t={t} iconOnly />
+                    )}
+                    {inboxMode ? (
+                      <IconButton
+                        label="删除"
+                        icon="delete"
+                        size="sm"
+                        tone="danger"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleSingleDelete(t.id);
+                        }}
+                      />
+                    ) : (
+                      t.status === "completed" && (
+                        <IconButton
+                          label="删除"
+                          icon="delete"
+                          size="sm"
+                          tone="danger"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleSingleDelete(t.id);
+                          }}
+                        />
+                      )
+                    )}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
+
+      {selMode && (
+        <BatchBar
+          count={selected.size}
+          onSelectAll={selectAll}
+          onCancel={() => {
+            clearSel();
+            setSelMode(false);
+          }}
+          onMove={!inboxMode ? moveTo : undefined}
+          onDelete={batchDelete}
+        />
+      )}
 
       {converting && batchQueue.length === 0 && (
         <ConvertModal tx={converting} onClose={() => setConverting(null)} />
       )}
-      {/* 0.1.13：批量依次转换——逐个弹出 ConvertModal；
-          成功（onConverted）推进下一个；退出（onClose）即中断。key 用 id 保证切到下一条时重挂载。 */}
       {batchQueue.length > 0 && batchIdx < batchQueue.length && (
         <ConvertModal
           key={batchQueue[batchIdx].id}
@@ -420,13 +465,8 @@ export default function GenericListView({ mode }: GenericListViewProps) {
         />
       )}
 
-      <Fab
-        label={inboxMode ? "新增 Inbox 记录" : `在「${CATEGORY_LABELS[mode as Category]}」直接新增事务`}
-        onClick={() => setAdding(true)}
-      />
       {adding && <AddModal category={mode} onClose={() => setAdding(false)} />}
 
-      {/* 0.1.20：拖拽浮层收敛为共享 DragGhost */}
       <DragGhost tx={dragTx} pos={dragPos} />
     </section>
   );

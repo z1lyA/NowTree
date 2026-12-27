@@ -51,6 +51,13 @@ export function useListDrag() {
   const [overIdx, setOverIdx] = useState<number | null>(null);
   const [overHalf, setOverHalf] = useState<"top" | "bottom" | null>(null);
   const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
+  // 2.0：长按拖拽抬起后浏览器可能补发 click；用短时标志位抑制该次 click，避免拖完误开编辑或误选。
+  const justDraggedRef = useRef(false);
+  const consumeJustDragged = useCallback(() => {
+    if (!justDraggedRef.current) return false;
+    justDraggedRef.current = false;
+    return true;
+  }, []);
   const ref = useRef<{
     dragId: number | null;
     overCat: HTMLElement | null;
@@ -324,6 +331,10 @@ export function useListDrag() {
 
       const up = (ev: PointerEvent) => {
         if (started) {
+          justDraggedRef.current = true;
+          window.setTimeout(() => {
+            justDraggedRef.current = false;
+          }, 0);
           const did = ref.current.dragId;
           if (did != null) {
             // 1.1.3：松手在垃圾桶 = 删除（最高优先级，早于跨类别/改父/排序）
@@ -461,5 +472,5 @@ export function useListDrag() {
     [],
   );
 
-  return { dragId, overIdx, overHalf, dragPos, startDrag };
+  return { dragId, overIdx, overHalf, dragPos, startDrag, consumeJustDragged };
 }

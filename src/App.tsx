@@ -37,6 +37,7 @@ import {
   summarizeMonthTree,
 } from "./services/treeService";
 import { saveFocusIds } from "./utils/focusList";
+import { decideGlobalKey, snapshotFocus } from "./utils/globalKeys";
 import { checkForUpdate, openReleasesPage } from "./services/updateCheck";
 import type { AvailableUpdate } from "./services/updateCheck";
 import {
@@ -285,23 +286,10 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = document.activeElement as HTMLElement | null;
-      const typing =
-        !!el &&
-        (el.tagName === "INPUT" ||
-          el.tagName === "TEXTAREA" ||
-          el.tagName === "SELECT" ||
-          el.tagName === "BUTTON" ||
-          el.isContentEditable);
-      const hasModal = !!document.querySelector(".modal-overlay");
-      const blocked = typing || hasModal;
-      if (blocked) {
-        // 0.1.20：无弹窗且焦点落在按钮上（如保存后焦点回落到 FAB / 编辑按钮）时，
-        // 回车既会触发全局「新增」，又会默认「点击该按钮」。这里拦截其默认点击行为，
-        // 杜绝「保存后回车又弹出新增」的连锁反应；弹窗内（hasModal）则放行按钮默认点击，
-        // 保证在弹窗里 Tab 到「保存」按钮按回车仍能正常保存。
-        if (!hasModal && el?.tagName === "BUTTON" && e.key === "Enter") {
-          e.preventDefault();
-        }
+      // 2.0：焦点仲裁收敛到 utils/globalKeys（含聚焦事务行时 Enter 不触发快速新建）
+      const decision = decideGlobalKey(e.key, snapshotFocus(document));
+      if (decision !== "shortcut") {
+        if (decision === "blocked-suppress-click") e.preventDefault();
         return;
       }
 
