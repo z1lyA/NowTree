@@ -6,6 +6,7 @@ export const DRAG_THRESHOLD = 10; // 长按前移动超过此像素视为滑动/
 export const AUTOSCROLL_EDGE_PX = 52; // 拖到列表上下边缘多近才触发自动滚动
 export const AUTOSCROLL_STEP_PX = 3; // 自动滚动每帧滚动的像素（正负表示方向）
 export const HALF_HYSTERESIS_PX = 4; // 1.4.0：中线 ±4px 内保持上次上/下半判定，避免手抖导致绿线与落点跳变
+export const DROP_SLOT_GAP_PX = 38; // 2.0 方案 C：空槽让位高度，必须与 index.css 中 .drag-over-top/bottom 的 margin 一致
 
 // 拖拽行的列表根（.tx-list 或 .tx-children），用于限定自动滚动的首末行。
 export function listRootOf(el: Element | null): HTMLElement | null {
@@ -31,6 +32,65 @@ export interface RowRect {
   id: number;
   top: number;
   height: number;
+}
+
+// 2.0 方案 C：将「已被空槽 margin 推开」的实时矩形还原为未让位的逻辑坐标，
+// 彻底消除 margin-top/bottom 推开目标行后导致的命中失配与高频闪烁死循环。
+export function unshiftRowRects(
+  items: { id: number; top: number; height: number; overTop: boolean; overBottom: boolean }[],
+  gapPx: number = DROP_SLOT_GAP_PX,
+): RowRect[] {
+  let shift = 0;
+  const out: RowRect[] = [];
+  for (const item of items) {
+    if (item.overTop) shift += gapPx;
+    out.push({ id: item.id, top: item.top - shift, height: item.height });
+    if (item.overBottom) shift += gapPx;
+  }
+  return out;
+}
+
+// 2.0 方案 C：在容器内按「未让位的逻辑坐标」命中最近行 + 稳定上/下半判定。
+export function hitRowUnshifted(
+  root: Element | null | undefined,
+  clientY: number,
+  valid: Set<number> | null,
+  selfId: number,
+  prev: { id: number | null; half: "top" | "bottom" | null } | null,
+): { id: number | null; half: "top" | "bottom" } {
+  if (!root) return { id: null, half: "top" };
+  const allEls = Array.from(root.querySelectorAll("[data-drag-idx]")) as HTMLElement[];
+  // 注意：必须按完整 DOM 顺序累计 shift，因为任何兄弟行展开的 margin 都会推开后续行
+  const rawItems = allEls.map((el) => {
+    const r = el.getBoundingClientRect();
+    return {
+      id: Number(el.dataset.dragIdx),
+      top: r.top,
+      height: r.height,
+      overTop: el.classList.contains("drag-over-top"),
+      overBottom: el.classList.contains("drag-over-bottom"),
+    };
+  });
+  const unshifted = unshiftRowRects(rawItems);
+  const candidateIds = new Set(
+    unshifted
+      .filter((r) => r.id !== selfId && (!valid || valid.has(r.id)))
+      .map((r) => r.id),
+  );
+  const bestId = nearestRowId(unshifted, clientY, candidateIds, selfId);
+  if (bestId == null) return { id: null, half: "top" };
+  const bestRect = unshifted.find((r) => r.id === bestId)!;
+  const rawHalf = stabilizeRowHalf(prev, bestId, bestRect.top, bestRect.height, clientY);
+  // 2.0 归一：将「上一行的 bottom」统一收口为「下一行的 top」，
+  // 使两行之间的接缝永远只有唯一落点状态，彻底消除跨缝 1px 微移的轻微跳动。
+  if (rawHalf === "bottom") {
+    const candidateList = unshifted.filter((r) => candidateIds.has(r.id));
+    const pos = candidateList.findIndex((r) => r.id === bestId);
+    if (pos >= 0 && pos + 1 < candidateList.length) {
+      return { id: candidateList[pos + 1].id, half: "top" };
+    }
+  }
+  return { id: bestId, half: rawHalf };
 }
 
 // 给定行元素几何与光标 Y，判定上半 / 下半（落点插入方向：top=插上、bottom=插下）。

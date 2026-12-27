@@ -33,7 +33,7 @@ export default function Modal({
   titleExtra,
   headerActions,
 }: ModalProps) {
-  // 0.1.13：Esc 关闭当前弹窗（编辑 / 新增 / 整理 / 快捷键 / 回收站等）。
+  // 0.1.13：Esc 关闭当前弹窗（编辑 / 新增 / 整理 / 快捷键 / 历史等）。
   // 批量转换模式下，ConvertModal 的 onClose 即「中断批量」，故 Esc 也会正确中断。
   useEffect(() => {
     if (closeOnEsc === false) return;

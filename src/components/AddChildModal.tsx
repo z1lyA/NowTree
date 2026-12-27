@@ -51,9 +51,9 @@ export default function AddChildModal({ parentId, onClose, batch, onAdded }: Add
         onCancel={onClose}
         onSubmit={handleSubmit}
         resetKey={resetKey}
-        extraActions={
+        footerLeft={
           batch ? (
-            <button className="btn-ghost" onClick={onClose}>
+            <button type="button" className="btn-ghost" onClick={onClose}>
               完成
             </button>
           ) : undefined

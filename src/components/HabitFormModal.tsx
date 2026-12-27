@@ -1,6 +1,7 @@
 // 1.3.0：新建/编辑习惯小弹窗（仅 名字 / 频率 / 时段 三项，不放解释文字）。
 import { useState } from "react";
 import Modal from "./common/Modal";
+import SegmentedControl from "./common/SegmentedControl";
 import { TIME_SLOT_LABELS, type TimeSlot, type Transaction } from "../types/transaction";
 import {
   firstDueDateForRule,
@@ -116,9 +117,9 @@ export default function HabitFormModal({ habit, onClose }: HabitFormModalProps) 
 
   return (
     <Modal title={habit ? "编辑习惯" : "新建习惯"} onClose={onClose} className="modal-habit-form">
-      <form onSubmit={(e) => void handleSave(e)}>
-        <div className="habit-field">
-          <label className="habit-field-label">名字</label>
+      <form className="habit-form" onSubmit={(e) => void handleSave(e)}>
+        <label className="field">
+          <span>名字</span>
           <input
             type="text"
             value={title}
@@ -127,47 +128,34 @@ export default function HabitFormModal({ habit, onClose }: HabitFormModalProps) 
             autoFocus
             maxLength={200}
           />
-        </div>
+        </label>
 
-        <div className="habit-field">
-          <label className="habit-field-label">频率</label>
-          <div className="habit-seg">
-            <button
-              type="button"
-              className={`habit-seg-btn ${mode === "count" ? "active" : ""}`}
-              onClick={() => setMode("count")}
-            >
-              每周期做几次
-            </button>
-            <button
-              type="button"
-              className={`habit-seg-btn ${mode === "calendar" ? "active" : ""}`}
-              onClick={() => setMode("calendar")}
-            >
-              固定哪几天
-            </button>
-          </div>
+        <div className="field">
+          <span>频率</span>
+          <SegmentedControl
+            ariaLabel="习惯频率模式"
+            stretch
+            value={mode}
+            onChange={setMode}
+            options={[
+              { value: "count", label: "每周期做几次" },
+              { value: "calendar", label: "固定哪几天" },
+            ]}
+          />
 
           {mode === "count" ? (
             <div className="habit-sub-row">
-              <div className="habit-seg">
-                {(
-                  [
-                    ["daily", "每天"],
-                    ["weekly_count", "每周"],
-                    ["monthly_count", "每月"],
-                  ] as const
-                ).map(([k, lbl]) => (
-                  <button
-                    key={k}
-                    type="button"
-                    className={`habit-seg-btn ${countPeriod === k ? "active" : ""}`}
-                    onClick={() => setCountPeriod(k)}
-                  >
-                    {lbl}
-                  </button>
-                ))}
-              </div>
+              <SegmentedControl
+                ariaLabel="周期"
+                stretch
+                value={countPeriod}
+                onChange={setCountPeriod}
+                options={[
+                  { value: "daily", label: "每天" },
+                  { value: "weekly_count", label: "每周" },
+                  { value: "monthly_count", label: "每月" },
+                ]}
+              />
               {countPeriod !== "daily" && (
                 <div className="habit-count-input">
                   <input
@@ -183,22 +171,16 @@ export default function HabitFormModal({ habit, onClose }: HabitFormModalProps) 
             </div>
           ) : (
             <div className="habit-sub-row">
-              <div className="habit-seg">
-                <button
-                  type="button"
-                  className={`habit-seg-btn ${calPeriod === "weekly_days" ? "active" : ""}`}
-                  onClick={() => setCalPeriod("weekly_days")}
-                >
-                  每周
-                </button>
-                <button
-                  type="button"
-                  className={`habit-seg-btn ${calPeriod === "monthly_days" ? "active" : ""}`}
-                  onClick={() => setCalPeriod("monthly_days")}
-                >
-                  每月
-                </button>
-              </div>
+              <SegmentedControl
+                ariaLabel="固定周期"
+                stretch
+                value={calPeriod}
+                onChange={setCalPeriod}
+                options={[
+                  { value: "weekly_days", label: "每周" },
+                  { value: "monthly_days", label: "每月" },
+                ]}
+              />
               {calPeriod === "weekly_days" ? (
                 <div className="habit-weekdays">
                   {WEEKDAYS.map((w) => (
@@ -227,29 +209,27 @@ export default function HabitFormModal({ habit, onClose }: HabitFormModalProps) 
           )}
         </div>
 
-        <div className="habit-field">
-          <label className="habit-field-label">时段</label>
-          <div className="habit-seg">
-            {SLOTS.map((s) => (
-              <button
-                key={s}
-                type="button"
-                className={`habit-seg-btn ${slot === s ? "active" : ""}`}
-                onClick={() => setSlot(s)}
-              >
-                {TIME_SLOT_LABELS[s]}
-              </button>
-            ))}
-          </div>
+        <div className="field">
+          <span>时段</span>
+          <SegmentedControl
+            ariaLabel="习惯时段"
+            stretch
+            value={slot}
+            onChange={setSlot}
+            options={SLOTS.map((s) => ({ value: s, label: TIME_SLOT_LABELS[s] }))}
+          />
         </div>
 
-        <div className="modal-actions">
-          <button type="button" className="btn-secondary" onClick={onClose}>
-            取消
-          </button>
-          <button type="submit" className="btn-primary" disabled={!title.trim()}>
-            保存
-          </button>
+        <div className="ui-modal-footer">
+          <div className="ui-modal-footer-left" />
+          <div className="ui-modal-footer-right">
+            <button type="button" className="btn-ghost" onClick={onClose}>
+              取消
+            </button>
+            <button type="submit" className="btn-primary" disabled={!title.trim()}>
+              保存
+            </button>
+          </div>
         </div>
       </form>
     </Modal>

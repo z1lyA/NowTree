@@ -22,6 +22,7 @@ import SummaryCard from "./stats/SummaryCard";
 import ConversionCard from "./stats/ConversionCard";
 import CleanupCard from "./stats/CleanupCard";
 import ForestCard from "./stats/ForestCard";
+import SegmentedControl from "./common/SegmentedControl";
 
 type Mode = "month" | "year";
 
@@ -271,22 +272,16 @@ export default function StatsView({ forestScrollKey = 0 }: { forestScrollKey?: n
                 >
                   ›
                 </button>
-                <div className="history-seg" role="tablist">
-                  <button
-                    type="button"
-                    className={`history-seg-btn ${mode === "month" ? "active" : ""}`}
-                    onClick={() => switchMode("month")}
-                  >
-                    月
-                  </button>
-                  <button
-                    type="button"
-                    className={`history-seg-btn ${mode === "year" ? "active" : ""}`}
-                    onClick={() => switchMode("year")}
-                  >
-                    年
-                  </button>
-                </div>
+                <SegmentedControl
+                  ariaLabel="统计范围"
+                  size="sm"
+                  value={mode}
+                  onChange={switchMode}
+                  options={[
+                    { value: "month", label: "月" },
+                    { value: "year", label: "年" },
+                  ]}
+                />
               </div>
             </div>
 

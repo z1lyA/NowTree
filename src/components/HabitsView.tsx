@@ -7,6 +7,8 @@ import { useListDrag } from "../hooks/useListDrag";
 import DragGhost from "./DragGhost";
 import HabitFormModal from "./HabitFormModal";
 import HabitDetailModal from "./HabitDetailModal";
+import ViewHeader from "./common/ViewHeader";
+import EmptyState from "./common/EmptyState";
 import { showToast } from "../toast";
 
 export default function HabitsView() {
@@ -75,25 +77,17 @@ export default function HabitsView() {
 
   return (
     <section className="view habits-view">
-      <header className="view-header">
-        <div className="habits-header-left">
-          <h2>Habits</h2>
-          <span className="habits-caliber">每周从周一起算</span>
-        </div>
-        <button
-          type="button"
-          className="btn-primary"
-          onClick={() => {
-            setEditingHabit(null);
-            setFormOpen(true);
-          }}
-        >
-          ＋ 新建
-        </button>
-      </header>
+      <ViewHeader
+        title="Habits"
+        count={habits.length}
+        onCreate={() => {
+          setEditingHabit(null);
+          setFormOpen(true);
+        }}
+      />
 
       {habits.length === 0 ? (
-        <div className="habits-empty">暂无习惯</div>
+        <EmptyState>暂无习惯</EmptyState>
       ) : (
         <ul className="habit-list">
           {habits.map((h) => {

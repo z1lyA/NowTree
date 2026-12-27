@@ -6,8 +6,7 @@ import {
   AUTOSCROLL_STEP_PX,
   listRootOf,
   findScrollableAncestor,
-  stabilizeRowHalf,
-  nearestRowEl,
+  hitRowUnshifted,
   enterDragVisuals,
   exitDragVisuals,
   isBeyondThreshold,
@@ -146,30 +145,19 @@ export function useListDrag() {
       //   拖父事务时排除嵌套的子行。否则会出现「子不能在原父内排序」
       //   「子拖到父附近却高亮父的顶端/底端」等错位。
       const valid = new Set(orderedIds);
-      // 命中目标行 + 光标在该行的上半/下半；空白缝隙/边缘时找最近行
+      // 2.0 方案 C：基于「还原空槽偏移后的逻辑坐标」命中目标行 + 稳定上半/下半，
+      // 这样 .drag-over-top / .drag-over-bottom 真正用 margin 撑开 38px 空槽也不会引起命中抖动闪烁。
       const rowHalf = (ev: PointerEvent): { idx: number | null; half: "top" | "bottom" } => {
         const under = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null;
-        // 0.1.19：悬停在视图工具栏 / 下拉菜单 / 左侧导航栏时，不当作列表行落点
-        //   （拖动中本就不能点它们；避免这些区域仍高亮最近行）。
         if (under?.closest(".list-toolbar, .dropdown-menu, .side-menu")) {
           return { idx: null, half: "top" };
         }
-        let li = under?.closest("[data-drag-idx]") as HTMLElement | null;
-        if (li && !valid.has(Number(li.dataset.dragIdx))) li = null;
-        if (!li) {
-          // 0.1.19：复用共享原语 nearestRowEl（带 valid 过滤、排除自身 id），
-          // 与 NextView 共用同一套「空白缝隙/边缘找最近行」逻辑，消除重复。
-          const root = listRootOf(under) ?? findScrollableAncestor(under) ?? under?.closest(".tx-list");
-          li = nearestRowEl(root, ev.clientY, valid, id);
-        }
-        if (!li) return { idx: null, half: "top" };
-        const rect = li.getBoundingClientRect();
-        const nextId = Number(li.dataset.dragIdx);
+        const root = listRootOf(under) ?? findScrollableAncestor(under) ?? under?.closest(".tx-list");
         const prev = ref.current.lastOver
           ? { id: ref.current.lastOver.idx, half: ref.current.lastOver.half }
           : null;
-        const half = stabilizeRowHalf(prev, nextId, rect.top, rect.height, ev.clientY);
-        return { idx: nextId, half };
+        const hit = hitRowUnshifted(root, ev.clientY, valid, id, prev);
+        return { idx: hit.id, half: hit.half };
       };
 
       // 0.1.19：自动滚动（auto-scroll）。拖到列表上下边缘时让可滚动祖先自己滚，

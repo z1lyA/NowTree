@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { rowHalfOf, stabilizeRowHalf, nearestRowId, type RowRect } from "./dragUtils";
+import { rowHalfOf, stabilizeRowHalf, nearestRowId, unshiftRowRects, type RowRect } from "./dragUtils";
 
 // 仅测纯函数（不碰真实 DOM）。DOM 包装层 nearestRowEl 在视图里靠交互验证。
 describe("rowHalfOf", () => {
@@ -47,6 +47,32 @@ describe("nearestRowId", () => {
     const valid = new Set([1, 2]);
     expect(nearestRowId(uneven, 92, valid, 99)).toBe(1); // 距行 1 底边 2px < 距行 2 顶边 6px
     expect(nearestRowId(uneven, 96, valid, 99)).toBe(2); // 距行 2 顶边 2px < 距行 1 底边 6px
+  });
+});
+
+describe("unshiftRowRects", () => {
+  it("扣除 drag-over-top 撑开的 38px 空槽，还原未让位前的逻辑坐标", () => {
+    const raw = [
+      { id: 1, top: 0, height: 40, overTop: false, overBottom: false },
+      { id: 2, top: 78, height: 40, overTop: true, overBottom: false }, // 被 margin-top: 38 推开
+      { id: 3, top: 118, height: 40, overTop: false, overBottom: false }, // 顺带下移 38
+    ];
+    expect(unshiftRowRects(raw, 38)).toEqual([
+      { id: 1, top: 0, height: 40 },
+      { id: 2, top: 40, height: 40 },
+      { id: 3, top: 80, height: 40 },
+    ]);
+  });
+
+  it("扣除 drag-over-bottom 撑开的 38px 空槽，仅影响后续兄弟行", () => {
+    const raw = [
+      { id: 1, top: 0, height: 40, overTop: false, overBottom: true },
+      { id: 2, top: 78, height: 40, overTop: false, overBottom: false },
+    ];
+    expect(unshiftRowRects(raw, 38)).toEqual([
+      { id: 1, top: 0, height: 40 },
+      { id: 2, top: 40, height: 40 },
+    ]);
   });
 });
 

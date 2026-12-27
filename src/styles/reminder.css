@@ -84,7 +84,7 @@ body.reminder-body {
 
 .rcard-kind {
   display: block;
-  font-size: 11px;
+  font-size: 12px;
   color: rgba(255, 255, 255, 0.82);
   letter-spacing: 0.4px;
 }
@@ -168,7 +168,7 @@ body.reminder-body {
   padding-left: 16px;
   max-height: 300px;
   overflow-y: auto;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.55;
 }
 
@@ -180,7 +180,7 @@ body.reminder-body {
 .rcard-empty,
 .rcard-rest {
   margin: 2px 0 0;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 /* ===== 动作区 ===== */

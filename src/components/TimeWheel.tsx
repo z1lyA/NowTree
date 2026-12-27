@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-const ITEM_HEIGHT = 32;
-const WHEEL_THRESHOLD_PX = 28;
-const WHEEL_COOLDOWN_MS = 15;
+const ITEM_HEIGHT = 30;
+const VISIBLE_RADIUS = 3; // 中心上下各渲染 3 格，形成立体弧面
+const FRICTION = 0.78; // 克制阻尼：带轻柔惯性但不甩飞
+const SNAP_LERP = 0.28; // 柔和磁吸回弹速度
+const FAST_WHEEL_WINDOW_MS = 180; // 连续快滚判定窗口
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
 interface TimeWheelProps {
@@ -13,42 +15,173 @@ interface TimeWheelProps {
 }
 
 /**
- * 自建单列时间滚轮（G14）：
- * - 禁用原生滚动惯性（overflow: hidden + translateY），位置由组件精确控制
- * - 滚轮：28px 阈值 + 35ms 步进冷却，兼顾轻快手感与防连跳
- * - 边界策略：到头回绕（如 23→00、00→23、59→00、00→59）
+ * 2.0 灵动惯性鼓轮时间选择器（类 iOS DatePicker）：
+ * - 连续浮点位置驱动 3D 弧度（rotateX / scale / opacity）+ 上下渐变遮罩
+ * - 鼠标滚轮叠加动量，快滚加速、停手后顺滑惯性滑行并磁吸到整数刻度
+ * - 支持鼠标按住上下拖拽并按松手速度抛甩，保留键盘方向键与点击微调
  */
 export function TimeWheel({ max, value, ariaLabel, onChange }: TimeWheelProps) {
-  const valueRef = useRef(value);
-  valueRef.current = value;
-
-  const wheelAccRef = useRef(0);
-  const lastWheelAtRef = useRef(0);
-
   const count = max + 1;
-  const wrap = (n: number) => ((n % count) + count) % count;
+  const wrap = useCallback((n: number) => ((n % count) + count) % count, [count]);
 
-  function stepBy(delta: number) {
-    const next = wrap(valueRef.current + delta);
-    if (next !== valueRef.current) {
-      valueRef.current = next;
-      onChange(next);
+  const [offset, setOffset] = useState(value);
+  const offsetRef = useRef(value);
+  const velRef = useRef(0);
+  const targetRef = useRef<number | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const valueRef = useRef(value);
+  const lastWheelRef = useRef<{ t: number; dir: number; streak: number }>({ t: 0, dir: 0, streak: 0 });
+  const dragRef = useRef<{ active: boolean; lastY: number; lastT: number; startY: number; moved: boolean }>({
+    active: false,
+    lastY: 0,
+    lastT: 0,
+    startY: 0,
+    moved: false,
+  });
+
+  const emitValue = useCallback(
+    (rawOffset: number) => {
+      const next = wrap(Math.round(rawOffset));
+      if (next !== valueRef.current) {
+        valueRef.current = next;
+        onChange(next);
+      }
+    },
+    [onChange, wrap],
+  );
+
+  const stopAnim = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
     }
-  }
+  }, []);
+
+  const startPhysics = useCallback(() => {
+    if (rafRef.current !== null) return;
+    const tick = () => {
+      if (dragRef.current.active) {
+        rafRef.current = null;
+        return;
+      }
+
+      if (targetRef.current !== null) {
+        const diff = targetRef.current - offsetRef.current;
+        if (Math.abs(diff) < 0.008) {
+          offsetRef.current = targetRef.current;
+          targetRef.current = null;
+          setOffset(offsetRef.current);
+          emitValue(offsetRef.current);
+          rafRef.current = null;
+          return;
+        }
+        offsetRef.current += diff * SNAP_LERP;
+        setOffset(offsetRef.current);
+        emitValue(offsetRef.current);
+        rafRef.current = requestAnimationFrame(tick);
+        return;
+      }
+
+      // 惯性滑行阶段
+      if (Math.abs(velRef.current) > 0.015) {
+        offsetRef.current += velRef.current;
+        velRef.current *= FRICTION;
+        setOffset(offsetRef.current);
+        emitValue(offsetRef.current);
+        rafRef.current = requestAnimationFrame(tick);
+        return;
+      }
+
+      // 低速后磁吸到最近整数刻度
+      velRef.current = 0;
+      const snap = Math.round(offsetRef.current);
+      const diff = snap - offsetRef.current;
+      if (Math.abs(diff) < 0.008) {
+        offsetRef.current = snap;
+        setOffset(offsetRef.current);
+        emitValue(offsetRef.current);
+        rafRef.current = null;
+        return;
+      }
+      offsetRef.current += diff * SNAP_LERP;
+      setOffset(offsetRef.current);
+      emitValue(offsetRef.current);
+      rafRef.current = requestAnimationFrame(tick);
+    };
+    rafRef.current = requestAnimationFrame(tick);
+  }, [emitValue]);
+
+  // 外部 value 变化（如快捷预设 +15m / +1h / 整点）：沿最短循环路径平滑滚过去
+  useEffect(() => {
+    valueRef.current = value;
+    const currentMod = wrap(Math.round(offsetRef.current));
+    if (currentMod === value) return;
+    let delta = value - currentMod;
+    if (delta > count / 2) delta -= count;
+    if (delta < -count / 2) delta += count;
+    velRef.current = 0;
+    targetRef.current = Math.round(offsetRef.current) + delta;
+    startPhysics();
+  }, [value, count, wrap, startPhysics]);
+
+  useEffect(() => () => stopAnim(), [stopAnim]);
 
   function handleWheel(e: React.WheelEvent<HTMLDivElement>) {
     e.preventDefault();
+    const dir = e.deltaY > 0 ? 1 : -1;
     const now = performance.now();
-    if (now - lastWheelAtRef.current < WHEEL_COOLDOWN_MS) return;
+    const lw = lastWheelRef.current;
+    // 慢滚：严格走 1 格，稳稳选中任意分钟；
+    // 连续快滚（180ms 内同向）才逐步放大到 2–3 格，既灵动又可控。
+    const streak = now - lw.t < FAST_WHEEL_WINDOW_MS && lw.dir === dir ? Math.min(3, lw.streak + 1) : 1;
+    lastWheelRef.current = { t: now, dir, streak };
+    const step = streak >= 3 ? 2 : 1;
+    velRef.current = 0;
+    const base = targetRef.current ?? Math.round(offsetRef.current);
+    targetRef.current = base + dir * step;
+    startPhysics();
+  }
 
-    const threshold = e.deltaMode === 0 ? WHEEL_THRESHOLD_PX : 2;
-    wheelAccRef.current += e.deltaY;
-    if (Math.abs(wheelAccRef.current) >= threshold) {
-      const step = wheelAccRef.current > 0 ? 1 : -1;
-      wheelAccRef.current = 0;
-      lastWheelAtRef.current = now;
-      stepBy(step);
+  function handlePointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    if (e.button !== 0) return;
+    stopAnim();
+    targetRef.current = null;
+    velRef.current = 0;
+    dragRef.current = {
+      active: true,
+      lastY: e.clientY,
+      lastT: performance.now(),
+      startY: e.clientY,
+      moved: false,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  }
+
+  function handlePointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    const d = dragRef.current;
+    if (!d.active) return;
+    const dy = d.lastY - e.clientY;
+    const now = performance.now();
+    const dt = Math.max(8, now - d.lastT);
+    if (Math.abs(e.clientY - d.startY) > 4) d.moved = true;
+    offsetRef.current += dy / ITEM_HEIGHT;
+    velRef.current = (dy / ITEM_HEIGHT) * (16 / dt) * 0.85;
+    d.lastY = e.clientY;
+    d.lastT = now;
+    setOffset(offsetRef.current);
+    emitValue(offsetRef.current);
+  }
+
+  function handlePointerUp(e: React.PointerEvent<HTMLDivElement>) {
+    if (!dragRef.current.active) return;
+    dragRef.current.active = false;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
     }
+    velRef.current = Math.max(-0.65, Math.min(0.65, velRef.current));
+    startPhysics();
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
@@ -59,11 +192,17 @@ export function TimeWheel({ max, value, ariaLabel, onChange }: TimeWheelProps) {
     else if (e.key === "PageUp") step = -5;
     if (step !== 0) {
       e.preventDefault();
-      stepBy(step);
+      velRef.current = 0;
+      targetRef.current = Math.round(offsetRef.current) + step;
+      startPhysics();
     }
   }
 
-  const items = Array.from({ length: count }, (_, i) => i);
+  const center = Math.round(offset);
+  const visibleIndices: number[] = [];
+  for (let i = center - VISIBLE_RADIUS; i <= center + VISIBLE_RADIUS; i++) {
+    visibleIndices.push(i);
+  }
 
   return (
     <div
@@ -72,28 +211,41 @@ export function TimeWheel({ max, value, ariaLabel, onChange }: TimeWheelProps) {
       role="listbox"
       aria-label={ariaLabel}
       onWheel={handleWheel}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
       onKeyDown={handleKeyDown}
     >
-      <div
-        className="time-wheel-track"
-        style={{ transform: `translateY(${-value * ITEM_HEIGHT}px)` }}
-      >
-        <div className="time-wheel-pad" />
-        {items.map((i) => (
+      {visibleIndices.map((idx) => {
+        const d = idx - offset; // 距中心格的浮点偏移
+        const absD = Math.abs(d);
+        const display = wrap(idx);
+        const isSelected = absD < 0.45;
+        const opacity = Math.max(0.12, 1 - absD * 0.28);
+        const scale = Math.max(0.76, 1 - absD * 0.085);
+        const rotateX = Math.max(-62, Math.min(62, -d * 18));
+        return (
           <div
-            key={i}
+            key={idx}
             role="option"
-            aria-selected={i === value}
-            className={`time-wheel-item${i === value ? " selected" : ""}`}
+            aria-selected={isSelected}
+            className={`time-wheel-item${isSelected ? " selected" : ""}`}
+            style={{
+              transform: `translateY(${d * ITEM_HEIGHT}px) perspective(240px) rotateX(${rotateX}deg) scale(${scale})`,
+              opacity,
+            }}
             onClick={() => {
-              if (i !== value) onChange(i);
+              if (dragRef.current.moved) return;
+              velRef.current = 0;
+              targetRef.current = idx;
+              startPhysics();
             }}
           >
-            {pad2(i)}
+            {pad2(display)}
           </div>
-        ))}
-        <div className="time-wheel-pad" />
-      </div>
+        );
+      })}
     </div>
   );
 }
@@ -103,6 +255,13 @@ interface ReminderTimePopoverProps {
   minDate: string;
   onChange: (val: string) => void;
   onClose: () => void;
+}
+
+function formatDateKey(d: Date): string {
+  const y = d.getFullYear();
+  const m = pad2(d.getMonth() + 1);
+  const day = pad2(d.getDate());
+  return `${y}-${m}-${day}`;
 }
 
 function parseInitial(value: string, minDate: string): { date: string; hour: number; min: number } {
@@ -117,7 +276,7 @@ function parseInitial(value: string, minDate: string): { date: string; hour: num
   }
   const d = new Date(Date.now() + 5 * 60_000);
   return {
-    date: minDate,
+    date: formatDateKey(d) < minDate ? minDate : formatDateKey(d),
     hour: d.getHours(),
     min: d.getMinutes(),
   };
@@ -140,7 +299,7 @@ export function ReminderTimePopover({
     function onDocDown(e: MouseEvent) {
       const target = e.target as HTMLElement | null;
       if (popRef.current && target && !popRef.current.contains(target)) {
-        if (target.closest(".reminder-icon-btn")) return;
+        if (target.closest(".reminder-icon-btn, .reminder-trigger")) return;
         onClose();
       }
     }
@@ -169,8 +328,47 @@ export function ReminderTimePopover({
     onChange(candidate);
   }
 
+  function applyOffsetMinutes(addMinutes: number) {
+    const base = new Date(Date.now() + addMinutes * 60_000);
+    const nextDate = formatDateKey(base);
+    const nextHour = base.getHours();
+    const nextMin = base.getMinutes();
+    setDate(nextDate);
+    setHour(nextHour);
+    setMin(nextMin);
+    commit(nextDate, nextHour, nextMin);
+  }
+
+  function applyNextHour() {
+    const base = new Date();
+    base.setHours(base.getHours() + 1, 0, 0, 0);
+    const nextDate = formatDateKey(base);
+    const nextHour = base.getHours();
+    setDate(nextDate);
+    setHour(nextHour);
+    setMin(0);
+    commit(nextDate, nextHour, 0);
+  }
+
   return (
     <div ref={popRef} className="time-popover">
+      {/* 方案 A：外部悬浮胶囊气泡——平时完全不渲染、零留白、零弹层高度抖动 */}
+      {pastError && (
+        <div className="time-wheel-error-bubble" role="alert" aria-live="polite">
+          {pastError}
+        </div>
+      )}
+      <div className="time-popover-presets">
+        <button type="button" className="time-preset-btn" onClick={() => applyOffsetMinutes(15)}>
+          +15分
+        </button>
+        <button type="button" className="time-preset-btn" onClick={() => applyOffsetMinutes(60)}>
+          +1小时
+        </button>
+        <button type="button" className="time-preset-btn" onClick={applyNextHour}>
+          整点
+        </button>
+      </div>
       <input
         type="date"
         className="time-popover-date"
@@ -204,7 +402,6 @@ export function ReminderTimePopover({
           }}
         />
       </div>
-      {pastError && <div className="time-wheel-error">{pastError}</div>}
     </div>
   );
 }

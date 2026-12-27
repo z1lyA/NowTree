@@ -2,14 +2,12 @@
 // 入口在「设置 → Inbox 每周回顾」；默认启用、每周日，可在周一–周日之间任选。
 import { useState } from "react";
 import Modal from "./common/Modal";
+import SegmentedControl from "./common/SegmentedControl";
 import {
-  REVIEW_END_HOUR,
-  REVIEW_START_HOUR,
   WEEKDAY_LABELS,
   getWeeklyReview,
   resetWeeklyReview,
   setWeeklyReview,
-  weekdayLabel,
   type WeeklyReviewSetting,
 } from "../utils/weeklyReview";
 import { pushReminderCards, weeklyReviewPreviewCard } from "../services/reminders";
@@ -56,53 +54,39 @@ export default function WeeklyReviewModal({
   }
 
   return (
-    <Modal title="Inbox 每周回顾" onClose={onClose}>
-      <p className="muted shortcut-tip">
-        每周挑一天提醒你：Inbox 里的灵感该整理成下一步了。只有 Inbox
-        非空时才提醒，同一天最多一次。
-      </p>
-
+    <Modal title="Inbox 每周回顾" onClose={onClose} className="modal-compact">
       <div className="settings-list">
         <button
           type="button"
           className="settings-row"
           onClick={() => setDraft((d) => ({ ...d, enabled: !d.enabled }))}
         >
-          <span className="settings-row-text">
-            <span className="settings-row-label">启用每周回顾提醒</span>
-            <span className="settings-row-hint muted">
-              关闭后不再自动提醒，仍可随时点「试一下」预览
-            </span>
-          </span>
+          <span className="settings-row-label">启用每周回顾提醒</span>
           <span className={"switch" + (draft.enabled ? " on" : "")} aria-hidden="true" />
         </button>
       </div>
 
-      <p className="review-weekday-label">提醒日（周一到周日任选）</p>
-      <div className="weekday-picker">
-        {WEEKDAY_ORDER.map((w) => (
-          <button
-            key={w}
-            type="button"
-            className={"weekday-btn" + (draft.weekday === w ? " active" : "")}
-            onClick={() => setDraft((d) => ({ ...d, weekday: w }))}
-          >
-            {WEEKDAY_LABELS[w]}
-          </button>
-        ))}
+      <div className="field">
+        <span className="tx-prop-label">提醒日</span>
+        <SegmentedControl
+          ariaLabel="提醒日"
+          stretch
+          value={draft.weekday}
+          onChange={(w) => setDraft((d) => ({ ...d, weekday: w }))}
+          options={WEEKDAY_ORDER.map((w) => ({
+            value: w,
+            label: WEEKDAY_LABELS[w].replace(/^周/, ""),
+          }))}
+        />
       </div>
 
-      <p className="muted review-hint">
-        当前设置：每周{weekdayLabel(draft.weekday).slice(1)}，
-        {REVIEW_START_HOUR}:00–{REVIEW_END_HOUR}:00 之间首次检测到时，
-        在屏幕右下角弹出提醒卡。
-      </p>
-
-      <div className="modal-actions">
-        <button type="button" className="btn-secondary" onClick={restore}>
-          恢复默认（周日）
-        </button>
-        <div className="modal-actions-right">
+      <div className="ui-modal-footer">
+        <div className="ui-modal-footer-left">
+          <button type="button" className="btn-ghost" onClick={restore}>
+            恢复默认
+          </button>
+        </div>
+        <div className="ui-modal-footer-right">
           <button type="button" className="btn-ghost" onClick={preview}>
             预览
           </button>

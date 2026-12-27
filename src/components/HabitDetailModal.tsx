@@ -132,14 +132,16 @@ export default function HabitDetailModal({
         </div>
       </div>
 
-      <div className="habit-detail-actions">
-        <button type="button" className="btn-danger-ghost" onClick={() => void handleDelete()}>
-          删除
-        </button>
-        <div className="habit-detail-right">
+      <div className="ui-modal-footer">
+        <div className="ui-modal-footer-left">
+          <button type="button" className="btn-danger-ghost" onClick={() => void handleDelete()}>
+            删除
+          </button>
+        </div>
+        <div className="ui-modal-footer-right">
           <button
             type="button"
-            className="btn-secondary"
+            className="btn-ghost"
             disabled={!dueToday}
             onClick={() => void handleSkip()}
           >

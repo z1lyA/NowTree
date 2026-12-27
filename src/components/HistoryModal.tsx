@@ -3,6 +3,8 @@
 // 支持标题模糊搜索、最近 30 天 / 今年切换、包含习惯开关（与 1.4.0 Stats 共享）与导出年表 Markdown。
 import { useEffect, useMemo, useState } from "react";
 import Modal from "./common/Modal";
+import SegmentedControl from "./common/SegmentedControl";
+import EmptyState from "./common/EmptyState";
 import { useTxStore } from "../store/useTxStore";
 import { transactionRepo } from "../data";
 import {
@@ -88,22 +90,16 @@ export default function HistoryModal({ onClose }: HistoryModalProps) {
           placeholder="搜索标题…"
           aria-label="搜索历史标题"
         />
-        <div className="history-seg" role="tablist" aria-label="时间范围">
-          <button
-            type="button"
-            className={`history-seg-btn ${range === "30d" ? "active" : ""}`}
-            onClick={() => setRange("30d")}
-          >
-            最近 30 天
-          </button>
-          <button
-            type="button"
-            className={`history-seg-btn ${range === "year" ? "active" : ""}`}
-            onClick={() => setRange("year")}
-          >
-            今年
-          </button>
-        </div>
+        <SegmentedControl
+          ariaLabel="时间范围"
+          size="sm"
+          value={range}
+          onChange={setRange}
+          options={[
+            { value: "30d", label: "最近 30 天" },
+            { value: "year", label: "今年" },
+          ]}
+        />
         <label className="history-habit-toggle">
           <input
             type="checkbox"
@@ -114,11 +110,9 @@ export default function HistoryModal({ onClose }: HistoryModalProps) {
         </label>
       </div>
 
-      <div className="history-panel sub-panel">
+      <div className="history-panel">
         {dayGroups.length === 0 ? (
-          <div className="empty">
-            {query.trim() ? "无匹配记录" : "暂无完成记录"}
-          </div>
+          <EmptyState>{query.trim() ? "无匹配记录" : "暂无完成记录"}</EmptyState>
         ) : (
           dayGroups.map((group) => (
             <div key={group.dayKey} className="history-day">

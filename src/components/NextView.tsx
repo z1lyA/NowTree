@@ -35,8 +35,7 @@ import {
   AUTOSCROLL_EDGE_PX,
   AUTOSCROLL_STEP_PX,
   findScrollableAncestor,
-  stabilizeRowHalf,
-  nearestRowEl,
+  hitRowUnshifted,
   enterDragVisuals,
   exitDragVisuals,
   isBeyondThreshold,
@@ -326,38 +325,25 @@ export default function NextView({
       if (leftListEl) return "left";
       return null;
     };
-    // 命中的行 id + 光标在该行的上/下半（同栏/跨栏排序的插入方向：top=插上、bottom=插下）
-    // 0.1.18：命中空白缝隙/列表边缘时，找最近行，确保落点高亮始终可见。
+    // 2.0 方案 C：按「还原空槽 margin 偏移后的逻辑坐标」命中行 id + 上/下半，
+    // 让真实 38px 空槽可以平滑撑开而零闪烁。
     const rowHalf = (
       ev: PointerEvent,
       targetList: HTMLElement | null,
     ): { rowId: number | null; half: "top" | "bottom" } => {
       const el = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null;
-      // 0.1.19：悬停在工具栏 / 下拉菜单 / 左侧导航栏时，不当作列表行落点
-      //   （拖动中本就不能点它们；避免这些区域仍高亮最近行）。
       if (el?.closest(".list-toolbar, .dropdown-menu, .side-menu")) {
         return { rowId: null, half: "top" };
       }
-      let li = el?.closest("[data-drag-idx]") as HTMLElement | null;
-      if (!li) {
-        // 0.1.19：回退到「目标栏」的列表根，而非拖拽起点列表（listRoot）。
-        //   否则从左侧未分配栏拖到右侧已展开时段时，光标不在行上会回退到左栏找最近行，
-        //   导致左栏误亮绿线（与 0.1.18 跨类别修复同思路：落点指示只应出现在真正悬停的栏）。
-        //   最近行计算复用共享原语 nearestRowEl（valid=null → 仅排除自身）。
-        const root = targetList ?? listRoot ?? findScrollableAncestor(el) ?? el?.closest(".tx-list");
-        li = nearestRowEl(root, ev.clientY, null, id);
-      }
-      if (!li) return { rowId: null, half: "top" };
-      const r = li.getBoundingClientRect();
-      const rowId = Number(li.dataset.dragIdx);
-      const half = stabilizeRowHalf(
-        { id: overIdxRef.current, half: overHalfRef.current },
-        rowId,
-        r.top,
-        r.height,
+      const root = targetList ?? listRoot ?? findScrollableAncestor(el) ?? el?.closest(".tx-list");
+      const hit = hitRowUnshifted(
+        root,
         ev.clientY,
+        null,
+        id,
+        { id: overIdxRef.current, half: overHalfRef.current },
       );
-      return { rowId, half };
+      return { rowId: hit.id, half: hit.half };
     };
     // 自动滚动（auto-scroll）：拖到列表上下边缘时，让实际可滚动祖先自己滚，
     // 并实时把落点行标到当前列表根（listRoot）露出来的最前/最后一行，松手即可排到两端。

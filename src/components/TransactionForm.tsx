@@ -16,6 +16,8 @@ import {
   type DeadlineType,
 } from "../types/transaction";
 import { showToast } from "../toast";
+import Icon from "./common/Icon";
+import SegmentedControl from "./common/SegmentedControl";
 import { ReminderTimePopover } from "./TimeWheel";
 
 export interface TxFormValues {
@@ -40,11 +42,15 @@ interface TransactionFormProps {
   submitLabel: string;
   onCancel: () => void;
   onSubmit: (v: TxFormValues) => void | Promise<void>;
-  // 额外操作按钮（如编辑弹窗的「删除」），渲染在 取消 与 主按钮 之间。
-  extraActions?: ReactNode;
+  // Footer 左侧槽（如编辑弹窗的「删除」、批量添加子事项的「完成」）。
+  footerLeft?: ReactNode;
   // 额外字段插槽（如 ConvertModal 的「父事务」选择器），仅在 category==="project" 时渲染。
   parentSelect?: ReactNode;
-  // 额外字段插槽（如 EditModal 的「展示在 Next」开关），渲染在 提醒 之后、操作按钮之前。
+  // 额外字段插槽（如 EditModal 的「重复」下拉），与「优先级」并排组成双列属性网格。
+  repeatSlot?: ReactNode;
+  // 转习惯互斥：为 true 时隐藏类型 / 优先级 / 时间要求 / 提醒 / 父事务，只留标题 + 备注 + extraBody。
+  hideTaskProps?: boolean;
+  // 额外字段插槽（如 EditModal 的「重复细化参数 / 展示在 Next」开关），渲染在属性网格之后、Footer 之前。
   extraBody?: ReactNode;
   // 批量场景：值变化时把字段重置回 initial（如 AddChildModal 的「添加并继续」）。
   resetKey?: number;
@@ -79,8 +85,10 @@ export default function TransactionForm({
   submitLabel,
   onCancel,
   onSubmit,
-  extraActions,
+  footerLeft,
   parentSelect,
+  repeatSlot,
+  hideTaskProps,
   extraBody,
   resetKey,
 }: TransactionFormProps) {
@@ -197,11 +205,15 @@ export default function TransactionForm({
     setReminderInteracted(true);
   }
 
+  const showProps = !inbox && !hideTaskProps;
+
   return (
     <>
-      <label className="field">
-        <span>标题</span>
+      <div className="tx-form-primary">
         <input
+          className="tx-form-title-input"
+          aria-label="标题"
+          placeholder="事务标题"
           value={title}
           autoFocus
           onChange={(e) => setTitle(e.target.value)}
@@ -212,62 +224,100 @@ export default function TransactionForm({
             }
           }}
         />
-      </label>
-
-      <label className="field">
-        <span>备注</span>
         <textarea
-          rows={3}
+          className="tx-form-note-input"
+          aria-label="备注"
+          placeholder="添加备注…"
+          rows={2}
           value={note}
           onChange={(e) => setNote(e.target.value)}
           onKeyDown={handleNoteKeyDown}
         />
-      </label>
+      </div>
 
-      {/* inbox 编辑、或 Next 展示项（子事务 / waiting / someday 凭 show_in_next 透出）由 hideCategory 统一隐藏类型模块 */}
-      {!inbox && showCategory && (
+      {/* inbox 编辑、转习惯态、或 Next 展示项（hideCategory）统一隐藏类型模块 */}
+      {showProps && showCategory && (
         <div className="field">
-          <span>类型</span>
-          <div className="seg">
-            {CATEGORIES.map((c) => (
-              <button
-                key={c}
-                type="button"
-                className={`seg-item ${category === c ? "on" : ""}`}
-                onClick={() => setCategory(c)}
-              >
-                {CATEGORY_LABELS[c]}
-              </button>
-            ))}
-          </div>
+          <span className="tx-prop-label">类型</span>
+          <SegmentedControl
+            ariaLabel="事务类型"
+            stretch
+            value={category}
+            onChange={setCategory}
+            options={CATEGORIES.map((c) => ({ value: c, label: CATEGORY_LABELS[c] }))}
+          />
         </div>
       )}
 
       {/* parentSelect 插槽：如 ConvertModal 的「父事务」选择器，仅 project 类型时渲染 */}
-      {!inbox && showCategory && category === "project" && parentSelect}
+      {showProps && showCategory && category === "project" && parentSelect}
 
-      {!inbox && (
-        <>
+      {showProps && (
+        <div className="tx-prop-grid">
           <div className="field">
-            <span>优先级</span>
-            <div className="seg">
+            <span className="tx-prop-label">优先级</span>
+            <div className="seg tx-pri-seg" role="radiogroup" aria-label="优先级">
               {Array.from({ length: PRIORITY_MAX }, (_, i) => i + 1).map((p) => (
                 <button
                   key={p}
                   type="button"
-                  className={`seg-item pri-${p} ${priority === p ? "on" : ""}`}
+                  role="radio"
+                  aria-checked={priority === p}
+                  className={`seg-item pri-opt pri-${p} ${priority === p ? "on" : ""}`}
                   onClick={() => setPriority(p)}
                   title={`优先级 ${p}`}
-                />
+                >
+                  <span className="pri-dot" aria-hidden="true" />
+                  <span className="num">{p}</span>
+                </button>
               ))}
             </div>
           </div>
 
-          <div className="field inline-row">
-            <span>时间要求</span>
+          {repeatSlot ?? (
+            <div className="field">
+              <span className="tx-prop-label">提醒时间</span>
+              <div className="reminder-picker">
+                <button
+                  type="button"
+                  className="reminder-trigger"
+                  title="选择提醒时间"
+                  aria-label="选择提醒时间"
+                  onClick={() => setReminderOpen((o) => !o)}
+                >
+                  <Icon name="calendar" size={14} />
+                  <span className={reminderTime ? "num" : "muted"}>
+                    {reminderTime ? formatReminder(reminderTime) : "未设置"}
+                  </span>
+                </button>
+                {reminderTime && (
+                  <button
+                    type="button"
+                    className="reminder-clear-btn"
+                    title="清除提醒"
+                    aria-label="清除提醒"
+                    onClick={() => setReminderTime("")}
+                  >
+                    <Icon name="close" size={14} />
+                  </button>
+                )}
+                {reminderOpen && (
+                  <ReminderTimePopover
+                    value={reminderTime}
+                    minDate={todayStr()}
+                    onChange={handleReminderSelect}
+                    onClose={() => setReminderOpen(false)}
+                  />
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="field">
+            <span className="tx-prop-label">时间要求</span>
             <div className="reminder-picker">
               <select
-                className="deadline-select"
+                className="deadline-select tx-prop-select"
                 value={displayDeadlineType}
                 onChange={handleDeadlineChange}
               >
@@ -289,78 +339,83 @@ export default function TransactionForm({
               />
               {displayDeadlineType === "date" && deadlineDate && (
                 <>
-                  <span className="reminder-value" onClick={() => openPicker(dateRef)}>
+                  <span className="reminder-value num" onClick={() => openPicker(dateRef)}>
                     {deadlineDate}
                   </span>
-                  <button type="button" className="btn-ghost" onClick={clearDeadline}>
-                    清除
+                  <button type="button" className="reminder-clear-btn" aria-label="清除日期" onClick={clearDeadline}>
+                    <Icon name="close" size={14} />
                   </button>
                 </>
               )}
             </div>
           </div>
-        </>
-      )}
 
-      {/* 提醒：inbox 仍隐藏，其余类别开放（一次性提醒，与全局一致）。 */}
-      {!inbox && (
-        <div className="field inline-row">
-          <span>提醒</span>
-          <div className="reminder-picker">
-            <button
-              type="button"
-              className="reminder-icon-btn"
-              title="选择提醒时间"
-              onClick={() => setReminderOpen((o) => !o)}
-            >
-              📅
-            </button>
-            {reminderOpen && (
-              <ReminderTimePopover
-                value={reminderTime}
-                minDate={todayStr()}
-                onChange={handleReminderSelect}
-                onClose={() => setReminderOpen(false)}
-              />
-            )}
-            {reminderTime && (
-              <span className="reminder-value">{formatReminder(reminderTime)}</span>
-            )}
-            {reminderTime && (
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => setReminderTime("")}
-              >
-                清除
-              </button>
-            )}
-          </div>
+          {repeatSlot && (
+            <div className="field">
+              <span className="tx-prop-label">提醒时间</span>
+              <div className="reminder-picker">
+                <button
+                  type="button"
+                  className="reminder-trigger"
+                  title="选择提醒时间"
+                  aria-label="选择提醒时间"
+                  onClick={() => setReminderOpen((o) => !o)}
+                >
+                  <Icon name="calendar" size={14} />
+                  <span className={reminderTime ? "num" : "muted"}>
+                    {reminderTime ? formatReminder(reminderTime) : "未设置"}
+                  </span>
+                </button>
+                {reminderTime && (
+                  <button
+                    type="button"
+                    className="reminder-clear-btn"
+                    title="清除提醒"
+                    aria-label="清除提醒"
+                    onClick={() => setReminderTime("")}
+                  >
+                    <Icon name="close" size={14} />
+                  </button>
+                )}
+                {reminderOpen && (
+                  <ReminderTimePopover
+                    value={reminderTime}
+                    minDate={todayStr()}
+                    onChange={handleReminderSelect}
+                    onClose={() => setReminderOpen(false)}
+                  />
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
       {extraBody}
 
-      <div className="modal-actions">
-        <button className="btn-ghost" onClick={onCancel}>
-          取消
-        </button>
-        {extraActions}
-        <button
-          className="btn-primary"
-          onClick={submit}
-          disabled={!title.trim()}
-          onKeyDown={(e) => {
-            // 0.1.20：显式支持「回车保存」——焦点落在保存按钮上时，回车直接保存。
-            // preventDefault 阻止浏览器默认的「回车=点击」，避免重复提交（submit 内部有 savingRef 兜底）。
-            if (e.key === "Enter" && !e.ctrlKey && !e.shiftKey) {
-              e.preventDefault();
-              submit();
-            }
-          }}
-        >
-          {submitLabel}
-        </button>
+      <div className="ui-modal-footer">
+        <div className="ui-modal-footer-left">{footerLeft}</div>
+        <div className="ui-modal-footer-right">
+          <button type="button" className="btn-ghost" onClick={onCancel}>
+            取消
+          </button>
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={submit}
+            disabled={!title.trim()}
+            onKeyDown={(e) => {
+              // 0.1.20：显式支持「回车保存」——焦点落在保存按钮上时，回车直接保存。
+              // preventDefault 阻止浏览器默认的「回车=点击」，避免重复提交（submit 内部有 savingRef 兜底）。
+              if (e.key === "Enter" && !e.ctrlKey && !e.shiftKey) {
+                e.preventDefault();
+                submit();
+              }
+            }}
+          >
+            {submitLabel}
+          </button>
+        </div>
       </div>
     </>
   );

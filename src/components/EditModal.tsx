@@ -1,9 +1,10 @@
 // 统一编辑弹窗（0.1.19 字段抽离到 TransactionForm）。
 // 1.1.11：
-//   - 含子树 Project 改类别离开 Project 时直接拦截（不再释放进回收站）；
+//   - 含子树 Project 改类别离开 Project 时直接拦截（不再释放删除）；
 //   - 删除统一走分级规则：无子树点了就删 + 5 秒撤销条；有子树弹 DeleteSubtreeModal 确认。
 import { useMemo, useState } from "react";
 import Modal from "./common/Modal";
+import SegmentedControl from "./common/SegmentedControl";
 import DeleteSubtreeModal from "./DeleteSubtreeModal";
 import TransactionForm, { type TxFormValues } from "./TransactionForm";
 import NextToggleButton from "./NextToggleButton";
@@ -233,12 +234,13 @@ export default function EditModal({ tx, onClose, inbox, onDelete, hideCategory, 
     void executeDelete();
   }
 
+  const isHabitMode = !inbox && repeatKind !== "none";
   const showCategory = !inbox && !hideCategory;
   const showNextToggle =
-    !!fromNext && !(tx.category === "next_action" && tx.parent_id === null);
+    !isHabitMode && !!fromNext && !(tx.category === "next_action" && tx.parent_id === null);
 
   return (
-    <Modal title={inbox ? "编辑灵感" : "编辑事务"} onClose={onClose} closeOnEsc={!confirmSubtree}>
+    <Modal title={inbox ? "编辑灵感" : isHabitMode ? "编辑事务（转为习惯）" : "编辑事务"} onClose={onClose} closeOnEsc={!confirmSubtree}>
       <TransactionForm
         initial={{
           title: tx.title,
@@ -250,13 +252,14 @@ export default function EditModal({ tx, onClose, inbox, onDelete, hideCategory, 
           reminderTime: tx.reminder_time ?? "",
         }}
         inbox={inbox}
+        hideTaskProps={isHabitMode}
         showCategory={showCategory}
         submitLabel="保存"
         onCancel={onClose}
         onSubmit={handleSave}
         parentSelect={
           <div className="field">
-            <span>父事务</span>
+            <span className="tx-prop-label">父事务</span>
             <select
               className="deadline-select parent-select"
               value={parentId ?? ""}
@@ -271,10 +274,27 @@ export default function EditModal({ tx, onClose, inbox, onDelete, hideCategory, 
             </select>
           </div>
         }
-        extraActions={
+        repeatSlot={
+          !inbox ? (
+            <div className="field">
+              <span className="tx-prop-label">重复</span>
+              <button
+                type="button"
+                className="repeat-toggle-row"
+                role="switch"
+                aria-checked={false}
+                onClick={() => setRepeatKind("daily")}
+              >
+                <span className="muted">设为习惯</span>
+                <span className="switch" aria-hidden="true" />
+              </button>
+            </div>
+          ) : undefined
+        }
+        footerLeft={
           <button
             type="button"
-            className="btn-danger"
+            className="btn-danger-ghost"
             onClick={handleDeleteClick}
           >
             删除
@@ -283,74 +303,112 @@ export default function EditModal({ tx, onClose, inbox, onDelete, hideCategory, 
         extraBody={
           !inbox ? (
             <>
-              <div className="field">
-                <span>重复</span>
-                <select
-                  className="deadline-select"
-                  value={repeatKind}
-                  onChange={(e) => setRepeatKind(e.target.value as "none" | RepeatKind)}
-                >
-                  <option value="none">无</option>
-                  <option value="daily">每天</option>
-                  <option value="weekly_count">每周 N 次</option>
-                  <option value="monthly_count">每月 N 次</option>
-                  <option value="weekly_days">每周固定几天</option>
-                  <option value="monthly_days">每月固定几号</option>
-                </select>
-                {(repeatKind === "weekly_count" || repeatKind === "monthly_count") && (
-                  <div className="habit-count-input" style={{ marginTop: 6 }}>
-                    <input
-                      type="number"
-                      min={1}
-                      max={repeatKind === "weekly_count" ? 7 : 31}
-                      value={repeatCount}
-                      onChange={(e) => setRepeatCount(Number(e.target.value))}
-                    />
-                    <span>次</span>
-                  </div>
-                )}
-                {repeatKind === "weekly_days" && (
-                  <div className="habit-weekdays" style={{ marginTop: 6 }}>
-                    {[
-                      [1, "一"],
-                      [2, "二"],
-                      [3, "三"],
-                      [4, "四"],
-                      [5, "五"],
-                      [6, "六"],
-                      [7, "日"],
-                    ].map(([v, lbl]) => (
-                      <button
-                        key={v}
-                        type="button"
-                        className={`habit-day-btn ${repeatWeekDays.includes(v as number) ? "active" : ""}`}
-                        onClick={() =>
-                          setRepeatWeekDays((prev) =>
-                            prev.includes(v as number)
-                              ? prev.length > 1
-                                ? prev.filter((x) => x !== v)
-                                : prev
-                              : [...prev, v as number].sort((a, b) => a - b),
-                          )
-                        }
-                      >
-                        {lbl}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {repeatKind === "monthly_days" && (
-                  <div className="habit-count-input" style={{ marginTop: 6 }}>
-                    <input
-                      type="text"
-                      value={repeatMonthDays}
-                      onChange={(e) => setRepeatMonthDays(e.target.value)}
-                      placeholder="1,15"
-                    />
-                    <span>号</span>
-                  </div>
-                )}
-              </div>
+              {isHabitMode && (
+                <div className="habit-convert-panel">
+                  <button
+                    type="button"
+                    className="repeat-toggle-row repeat-toggle-row--on"
+                    role="switch"
+                    aria-checked={true}
+                    onClick={() => setRepeatKind("none")}
+                  >
+                    <span>重复（习惯模式）</span>
+                    <span className="switch on" aria-hidden="true" />
+                  </button>
+
+                  <SegmentedControl
+                    ariaLabel="习惯频率模式"
+                    stretch
+                    value={repeatKind === "weekly_days" || repeatKind === "monthly_days" ? "calendar" : "count"}
+                    onChange={(m) => setRepeatKind(m === "calendar" ? "weekly_days" : "daily")}
+                    options={[
+                      { value: "count", label: "每周期做几次" },
+                      { value: "calendar", label: "固定哪几天" },
+                    ]}
+                  />
+
+                  {repeatKind === "weekly_days" || repeatKind === "monthly_days" ? (
+                    <div className="habit-sub-row">
+                      <SegmentedControl
+                        ariaLabel="固定周期"
+                        stretch
+                        value={repeatKind}
+                        onChange={(v) => setRepeatKind(v)}
+                        options={[
+                          { value: "weekly_days", label: "每周" },
+                          { value: "monthly_days", label: "每月" },
+                        ]}
+                      />
+                      {repeatKind === "weekly_days" ? (
+                        <div className="habit-weekdays">
+                          {[
+                            [1, "一"],
+                            [2, "二"],
+                            [3, "三"],
+                            [4, "四"],
+                            [5, "五"],
+                            [6, "六"],
+                            [7, "日"],
+                          ].map(([v, lbl]) => (
+                            <button
+                              key={v}
+                              type="button"
+                              className={`habit-day-btn ${repeatWeekDays.includes(v as number) ? "active" : ""}`}
+                              onClick={() =>
+                                setRepeatWeekDays((prev) =>
+                                  prev.includes(v as number)
+                                    ? prev.length > 1
+                                      ? prev.filter((x) => x !== v)
+                                      : prev
+                                    : [...prev, v as number].sort((a, b) => a - b),
+                                )
+                              }
+                            >
+                              {lbl}
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="habit-count-input">
+                          <input
+                            type="text"
+                            value={repeatMonthDays}
+                            onChange={(e) => setRepeatMonthDays(e.target.value)}
+                            placeholder="1,15"
+                          />
+                          <span>号</span>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="habit-sub-row">
+                      <SegmentedControl
+                        ariaLabel="重复周期"
+                        stretch
+                        value={repeatKind}
+                        onChange={(v) => setRepeatKind(v)}
+                        options={[
+                          { value: "daily", label: "每天" },
+                          { value: "weekly_count", label: "每周" },
+                          { value: "monthly_count", label: "每月" },
+                        ]}
+                      />
+                      {repeatKind !== "daily" && (
+                        <div className="habit-count-input">
+                          <input
+                            type="number"
+                            min={1}
+                            max={repeatKind === "weekly_count" ? 7 : 31}
+                            value={repeatCount}
+                            onChange={(e) => setRepeatCount(Number(e.target.value))}
+                          />
+                          <span>次</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
               {showNextToggle && (
                 <div className="field inline-row">
                   <span>展示在 Next</span>

@@ -59,14 +59,14 @@ export default function UpdateModal({ available, onClose }: UpdateModalProps) {
 
   return (
     <Modal title="发现新版本" onClose={close} closeOnEsc={!busy}>
-      <p className="muted" style={{ marginTop: 0 }}>
+      <p className="muted update-summary">
         NowTree 有新版本可用：
         <strong> v{info.currentVersion}</strong> → <strong>v{info.version}</strong>
         {released ? `（发布于 ${released}）` : ""}
       </p>
 
       {info.notes.trim() !== "" && (
-        <div className="modal-panel sub-panel">
+        <div className="modal-panel update-notes-panel">
           <pre className="update-notes">{clampNotes(info.notes)}</pre>
         </div>
       )}
@@ -76,38 +76,44 @@ export default function UpdateModal({ available, onClose }: UpdateModalProps) {
           <div className="update-progress-bar">
             <i style={{ width: `${percent}%` }} />
           </div>
-          <span className="muted">{progress.total > 0 ? `${percent}%` : "下载中…"}</span>
+          <span className="muted update-progress-text">
+            {progress.total > 0 ? `${percent}%` : "下载中…"}
+          </span>
         </div>
       )}
 
       {phase === "installing" && (
-        <p className="muted">
+        <p className="muted update-summary">
           正在安装。NowTree 会先自动关闭、装完再自己启动——请不要手动关窗口。
         </p>
       )}
 
-      {phase === "failed" && <p className="error">{err}</p>}
+      {phase === "failed" && <p className="error update-summary">{err}</p>}
 
-      <div className="modal-actions">
-        <button
-          className="btn-ghost"
-          type="button"
-          onClick={() => void openReleasesPage()}
-        >
-          打开发布页
-        </button>
-        <button className="btn-ghost" type="button" onClick={close} disabled={busy}>
-          以后再说
-        </button>
-        <button
-          className="btn-primary"
-          type="button"
-          onClick={startInstall}
-          disabled={busy}
-          title="下载安装包，校验签名后自动安装"
-        >
-          {busy ? "处理中…" : "下载并安装"}
-        </button>
+      <div className="ui-modal-footer">
+        <div className="ui-modal-footer-left">
+          <button
+            className="btn-ghost"
+            type="button"
+            onClick={() => void openReleasesPage()}
+          >
+            打开发布页
+          </button>
+        </div>
+        <div className="ui-modal-footer-right">
+          <button className="btn-ghost" type="button" onClick={close} disabled={busy}>
+            以后再说
+          </button>
+          <button
+            className="btn-primary"
+            type="button"
+            onClick={startInstall}
+            disabled={busy}
+            title="下载安装包，校验签名后自动安装"
+          >
+            {busy ? "处理中…" : "下载并安装"}
+          </button>
+        </div>
       </div>
     </Modal>
   );

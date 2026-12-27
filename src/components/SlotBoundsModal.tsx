@@ -1,10 +1,7 @@
-// 时段分界线设置弹窗（1.1.2 新增）。
-// 让用户自定义 早 / 午 / 晚 的起点小时（仅小时粒度），实时写入 localStorage，改完立即生效。
-// 边界约束：0 < 早起点 < 午起点 < 晚起点 <= 24；休息段 = 00:00 至 早起点（自动跟随）。
-import { useState } from "react";
+// 时段分界线设置弹窗（2.0：24h 可拖拽分界线滑块 + 底部刻度 + 色块内直接显示时长）。
+import { useRef, useState } from "react";
 import Modal from "./common/Modal";
 import {
-  DEFAULT_SLOT_BOUNDS,
   getSlotBounds,
   isValidBounds,
   resetSlotBounds,
@@ -16,34 +13,69 @@ interface SlotBoundsModalProps {
   onClose: () => void;
 }
 
-// 各起点可选小时范围：保证三者总能凑出合法组合（留足后续时段的余量）。
-const MORNING_OPTIONS = range(1, 22);
-const NOON_OPTIONS = range(2, 23);
-const EVENING_OPTIONS = range(3, 24);
+type HandleKey = "morningStart" | "noonStart" | "eveningStart";
 
-function range(a: number, b: number): number[] {
-  const out: number[] = [];
-  for (let i = a; i <= b; i++) out.push(i);
-  return out;
-}
+const TICKS = [0, 3, 6, 9, 12, 15, 18, 21, 24];
 
 function pad(n: number): string {
   return String(n).padStart(2, "0");
 }
 
 export default function SlotBoundsModal({ onClose }: SlotBoundsModalProps) {
-  const initial = getSlotBounds();
-  // 用 useState 持有草稿；保存时才落盘，支持临时修改与取消。
-  const [draft, setDraft] = useState<SlotBounds>({ ...initial });
+  const [draft, setDraft] = useState<SlotBounds>(() => ({ ...getSlotBounds() }));
+  const [activeKey, setActiveKey] = useState<HandleKey | null>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
 
   const valid = isValidBounds(draft);
-  const preview = valid
-    ? `休息 00:00–${pad(draft.morningStart)} ｜ 早 ${pad(draft.morningStart)}–${pad(
-        draft.noonStart,
-      )} ｜ 午 ${pad(draft.noonStart)}–${pad(draft.eveningStart)} ｜ 晚 ${pad(
-        draft.eveningStart,
-      )}–24:00`
-    : "请保证 早 < 午 < 晚（均在 1–24 之间）";
+  const { morningStart: m, noonStart: n, eveningStart: e } = draft;
+  const pct = (h: number) => `${(h / 24) * 100}%`;
+
+  function startDrag(key: HandleKey, ev: React.PointerEvent<HTMLDivElement>) {
+    ev.preventDefault();
+    const el = ev.currentTarget;
+    el.setPointerCapture(ev.pointerId);
+    setActiveKey(key);
+
+    const onMove = (mv: PointerEvent) => {
+      const track = trackRef.current;
+      if (!track) return;
+      const rect = track.getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(1, (mv.clientX - rect.left) / rect.width));
+      const raw = Math.round(ratio * 24);
+      setDraft((prev) => {
+        if (key === "morningStart") {
+          return { ...prev, morningStart: Math.max(1, Math.min(prev.noonStart - 1, raw)) };
+        }
+        if (key === "noonStart") {
+          return { ...prev, noonStart: Math.max(prev.morningStart + 1, Math.min(prev.eveningStart - 1, raw)) };
+        }
+        return { ...prev, eveningStart: Math.max(prev.noonStart + 1, Math.min(23, raw)) };
+      });
+    };
+
+    const onUp = () => {
+      setActiveKey(null);
+      el.removeEventListener("pointermove", onMove);
+      el.removeEventListener("pointerup", onUp);
+      el.removeEventListener("pointercancel", onUp);
+    };
+
+    el.addEventListener("pointermove", onMove);
+    el.addEventListener("pointerup", onUp);
+    el.addEventListener("pointercancel", onUp);
+  }
+
+  function nudge(key: HandleKey, delta: number) {
+    setDraft((prev) => {
+      if (key === "morningStart") {
+        return { ...prev, morningStart: Math.max(1, Math.min(prev.noonStart - 1, prev.morningStart + delta)) };
+      }
+      if (key === "noonStart") {
+        return { ...prev, noonStart: Math.max(prev.morningStart + 1, Math.min(prev.eveningStart - 1, prev.noonStart + delta)) };
+      }
+      return { ...prev, eveningStart: Math.max(prev.noonStart + 1, Math.min(23, prev.eveningStart + delta)) };
+    });
+  }
 
   function save() {
     if (!valid) return;
@@ -52,47 +84,83 @@ export default function SlotBoundsModal({ onClose }: SlotBoundsModalProps) {
   }
 
   function restore() {
-    // 恢复默认：立即落盘并关闭（默认必合法）。
     resetSlotBounds();
     onClose();
   }
 
-  return (
-    <Modal title="时段分界线" onClose={onClose}>
-      <p className="muted shortcut-tip">
-        自定义「早 / 午 / 晚」各自的起点小时（仅小时粒度）。改动即时生效，无需重启。
-        休息时段 = 00:00 至「早」起点，自动跟随。
-      </p>
+  const segText = (name: string, hrs: number) => (hrs >= 4 ? `${name} ${hrs}h` : hrs >= 2 ? `${hrs}h` : "");
 
-      <div className="slot-bounds-form">
-        <Row
-          label="早起点"
-          value={draft.morningStart}
-          options={MORNING_OPTIONS}
-          onChange={(v) => setDraft((d) => ({ ...d, morningStart: v }))}
-        />
-        <Row
-          label="午起点"
-          value={draft.noonStart}
-          options={NOON_OPTIONS}
-          onChange={(v) => setDraft((d) => ({ ...d, noonStart: v }))}
-        />
-        <Row
-          label="晚起点"
-          value={draft.eveningStart}
-          options={EVENING_OPTIONS}
-          onChange={(v) => setDraft((d) => ({ ...d, eveningStart: v }))}
-        />
+  return (
+    <Modal title="时段分界线" onClose={onClose} className="modal-compact">
+      <div className="slot-slider-wrap">
+        <div className="slot-slider-track" ref={trackRef}>
+          <div className="slot-slider-fill slot-slider-fill--rest first" style={{ left: "0%", width: pct(m) }}>
+            {segText("休息", m)}
+          </div>
+          <div className="slot-slider-fill slot-slider-fill--morning" style={{ left: pct(m), width: pct(n - m) }}>
+            {segText("早", n - m)}
+          </div>
+          <div className="slot-slider-fill slot-slider-fill--noon" style={{ left: pct(n), width: pct(e - n) }}>
+            {segText("午", e - n)}
+          </div>
+          <div className="slot-slider-fill slot-slider-fill--evening last" style={{ left: pct(e), width: pct(24 - e) }}>
+            {segText("晚", 24 - e)}
+          </div>
+
+          {(
+            [
+              ["morningStart", m, "早起点"],
+              ["noonStart", n, "午起点"],
+              ["eveningStart", e, "晚起点"],
+            ] as const
+          ).map(([key, val, label]) => (
+            <div
+              key={key}
+              className={`slot-slider-handle${activeKey === key ? " active" : ""}`}
+              style={{ left: pct(val) }}
+              role="slider"
+              tabIndex={0}
+              aria-label={label}
+              aria-valuemin={key === "morningStart" ? 1 : key === "noonStart" ? m + 1 : n + 1}
+              aria-valuemax={key === "morningStart" ? n - 1 : key === "noonStart" ? e - 1 : 23}
+              aria-valuenow={val}
+              aria-valuetext={`${pad(val)}:00`}
+              onPointerDown={(ev) => startDrag(key, ev)}
+              onKeyDown={(ev) => {
+                if (ev.key === "ArrowLeft" || ev.key === "ArrowDown") {
+                  ev.preventDefault();
+                  nudge(key, -1);
+                } else if (ev.key === "ArrowRight" || ev.key === "ArrowUp") {
+                  ev.preventDefault();
+                  nudge(key, 1);
+                }
+              }}
+            >
+              <span className="slot-slider-tip num">{pad(val)}:00</span>
+            </div>
+          ))}
+        </div>
+
+        <div className="slot-slider-ticks num" aria-hidden="true">
+          {TICKS.map((h) => {
+            const major = h % 6 === 0;
+            return (
+              <span key={h} className={`slot-tick${major ? " major" : ""}`} style={{ left: pct(h) }}>
+                <i />
+                {major ? pad(h) : ""}
+              </span>
+            );
+          })}
+        </div>
       </div>
 
-      <p className={"slot-bounds-preview" + (valid ? "" : " error-text")}>{preview}</p>
-
-      <div className="modal-actions">
-        <button type="button" className="btn-secondary" onClick={restore}>
-          恢复默认（{DEFAULT_SLOT_BOUNDS.morningStart} / {DEFAULT_SLOT_BOUNDS.noonStart} /{" "}
-          {DEFAULT_SLOT_BOUNDS.eveningStart}）
-        </button>
-        <div className="modal-actions-right">
+      <div className="ui-modal-footer">
+        <div className="ui-modal-footer-left">
+          <button type="button" className="btn-ghost" onClick={restore}>
+            恢复默认
+          </button>
+        </div>
+        <div className="ui-modal-footer-right">
           <button type="button" className="btn-ghost" onClick={onClose}>
             取消
           </button>
@@ -102,31 +170,5 @@ export default function SlotBoundsModal({ onClose }: SlotBoundsModalProps) {
         </div>
       </div>
     </Modal>
-  );
-}
-
-interface RowProps {
-  label: string;
-  value: number;
-  options: number[];
-  onChange: (v: number) => void;
-}
-
-function Row({ label, value, options, onChange }: RowProps) {
-  return (
-    <div className="slot-bounds-item">
-      <span className="slot-bounds-item-label">{label}</span>
-      <select
-        className="slot-bounds-select"
-        value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-      >
-        {options.map((o) => (
-          <option key={o} value={o}>
-            {pad(o)}:00
-          </option>
-        ))}
-      </select>
-    </div>
   );
 }

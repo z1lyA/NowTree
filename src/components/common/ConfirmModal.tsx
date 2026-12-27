@@ -10,6 +10,7 @@ export interface ConfirmModalProps {
   confirmLabel: string;
   onConfirm: () => void;
   onCancel: () => void;
+  onClose?: () => void; // 标题栏 × / Esc 回调（默认同 onCancel；如关闭确认需区分「取消关闭」与「最小化到托盘」）
   cancelLabel?: string;
   tone?: "danger" | "primary"; // danger：不可逆/破坏性操作；primary：普通确认
   footerLeft?: ReactNode; // Footer 左侧辅助内容（如「不再提示」）
@@ -22,13 +23,14 @@ export default function ConfirmModal({
   confirmLabel,
   onConfirm,
   onCancel,
+  onClose,
   cancelLabel = "取消",
   tone = "danger",
   footerLeft,
   busy = false,
 }: ConfirmModalProps) {
   return (
-    <Modal title={title} onClose={onCancel} closeOnMask={false}>
+    <Modal title={title} onClose={onClose ?? onCancel} closeOnMask={false}>
       <div className="ui-confirm-message">{message}</div>
       <div className="ui-modal-footer">
         <div className="ui-modal-footer-left">{footerLeft}</div>

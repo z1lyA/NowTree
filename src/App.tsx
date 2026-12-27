@@ -19,7 +19,7 @@ import ThemeModal from "./components/ThemeModal";
 import DataModal from "./components/DataModal";
 import SettingsModal from "./components/SettingsModal";
 import UpdateModal from "./components/UpdateModal";
-import Modal from "./components/common/Modal";
+import ConfirmModal from "./components/common/ConfirmModal";
 import { useTxStore } from "./store/useTxStore";
 import type { TimeSlot } from "./types/transaction";
 import { CATEGORIES, CATEGORY_META } from "./types/transaction";
@@ -537,52 +537,50 @@ export default function App() {
         />
       )}
       {shell.resetConfirmOpen && (
-        <Modal title="确认清空所有数据" onClose={() => shell.setResetConfirmOpen(false)}>
-          <div className="close-confirm">
-            <p className="close-confirm-tip">
-              此操作将<strong>永久删除所有事务</strong>，包括 Inbox、Next Actions、Projects、Waiting、Someday 和历史记录中的内容。
-            </p>
-            <p className="muted close-confirm-tip">
-              删除后无法恢复；若还需要保留记录，请先导出备份。
-            </p>
-            <p className="muted close-confirm-tip" style={{ fontSize: 12 }}>
-              数据文件位置：{dbPath || "…"}
-            </p>
-            <div className="close-confirm-actions">
-              <button type="button" className="btn-ghost" onClick={() => shell.setResetConfirmOpen(false)}>
-                取消
-              </button>
-              <button type="button" className="btn-danger" onClick={shell.confirmReset}>
-                确认清空
-              </button>
+        <ConfirmModal
+          title="确认清空所有数据"
+          message={
+            <div className="close-confirm">
+              <p className="close-confirm-tip">
+                此操作将<strong>永久删除所有事务</strong>，包括 Inbox、Next Actions、Projects、Waiting、Someday 和历史记录中的内容。
+              </p>
+              <p className="muted close-confirm-tip">
+                删除后无法恢复；若还需要保留记录，请先导出备份。
+              </p>
+              <p className="muted close-confirm-db">
+                数据文件位置：{dbPath || "…"}
+              </p>
             </div>
-          </div>
-        </Modal>
+          }
+          confirmLabel="确认清空"
+          tone="danger"
+          onCancel={() => shell.setResetConfirmOpen(false)}
+          onConfirm={shell.confirmReset}
+        />
       )}
       {shell.importMeta && (
-        <Modal title="确认导入备份" onClose={shell.dismissImport}>
-          <div className="close-confirm">
-            <p className="close-confirm-tip">
-              此备份{shell.importMeta.exported_at
-                ? `生成于 ${new Date(shell.importMeta.exported_at).toLocaleString("zh-CN")}`
-                : shell.importMeta.latest_updated
-                  ? `最新记录时间为 ${new Date(shell.importMeta.latest_updated).toLocaleString("zh-CN")}（旧版无备份日期）`
-                  : "日期未知"}
-              ，含 <strong>{shell.importMeta.count}</strong> 条事务。
-            </p>
-            <p className="muted close-confirm-tip">
-              导入将以备份内容<strong>覆盖当前全部数据</strong>，且不可撤销。
-            </p>
-            <div className="close-confirm-actions">
-              <button type="button" className="btn-ghost" onClick={shell.dismissImport}>
-                取消
-              </button>
-              <button type="button" className="btn-danger" onClick={shell.confirmImport}>
-                确认导入
-              </button>
+        <ConfirmModal
+          title="确认导入备份"
+          message={
+            <div className="close-confirm">
+              <p className="close-confirm-tip">
+                此备份{shell.importMeta.exported_at
+                  ? `生成于 ${new Date(shell.importMeta.exported_at).toLocaleString("zh-CN")}`
+                  : shell.importMeta.latest_updated
+                    ? `最新记录时间为 ${new Date(shell.importMeta.latest_updated).toLocaleString("zh-CN")}（旧版无备份日期）`
+                    : "日期未知"}
+                ，含 <strong>{shell.importMeta.count}</strong> 条事务。
+              </p>
+              <p className="muted close-confirm-tip">
+                导入将以备份内容<strong>覆盖当前全部数据</strong>，且不可撤销。
+              </p>
             </div>
-          </div>
-        </Modal>
+          }
+          confirmLabel="确认导入"
+          tone="danger"
+          onCancel={shell.dismissImport}
+          onConfirm={shell.confirmImport}
+        />
       )}
         {settingsOpen && (
         <SettingsModal
@@ -596,38 +594,26 @@ export default function App() {
         />
         )}
       {shell.closeConfirm && (
-        <Modal
+        <ConfirmModal
           title="关闭 NowTree"
-          onClose={shell.dismissCloseConfirm}
-        >
-          <div className="close-confirm">
-            <p className="close-confirm-tip">要最小化到托盘，还是退出程序？</p>
+          message="要最小化到托盘，还是退出程序？"
+          cancelLabel="最小化到托盘"
+          confirmLabel="退出"
+          tone="danger"
+          footerLeft={
             <label className="close-confirm-ask">
               <input
                 type="checkbox"
                 checked={shell.dontAskAgain}
                 onChange={(e) => shell.setDontAskAgain(e.target.checked)}
               />
-              不再提示（按我选的默认执行）
+              不再提示
             </label>
-            <div className="close-confirm-actions">
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => shell.chooseClose("tray")}
-              >
-                最小化到托盘
-              </button>
-              <button
-                type="button"
-                className="btn-danger"
-                onClick={() => shell.chooseClose("exit")}
-              >
-                退出
-              </button>
-            </div>
-          </div>
-        </Modal>
+          }
+          onClose={shell.dismissCloseConfirm}
+          onCancel={() => shell.chooseClose("tray")}
+          onConfirm={() => shell.chooseClose("exit")}
+        />
       )}
       {updateFound && (
         <UpdateModal
