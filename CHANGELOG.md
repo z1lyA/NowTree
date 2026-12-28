@@ -4,6 +4,33 @@
 
 ---
 
+## 1.6.1（2026-12-28）
+
+本次为 **Inbox 记事本模式、父事务选择器升级与时间滚轮细节修复**：新增按需折叠 + 3 行可滚标签云 `ParentPicker`，统一替换编辑窗与「整理为正式事务」窗中的老式原生下拉框；`Inbox` 升级为扁平细分隔线记事本 + 行内直接输入与多行粘贴；并修复时间选择器快捷预设的基准时间问题。
+
+### 优化
+- **父事务选择器重构（`src/components/ParentPicker.tsx`、`src/components/EditModal.tsx`、`src/components/ConvertModal.tsx`、`src/components/common/Icon.tsx`）**：
+  - 类型选到 `Project` 时默认折叠为单行 `作为独立项目 · 归入已有项目 ▾`，已归入态展示 `所属项目 [名称] · 更换 / 移出`，含子任务项目直接显示只读拦截提示。
+  - 点击展开多列标签云浮层（限高 3 行 `max-height: 92px`，超出纵向滚动），候选超过 6 项时自动提供筛选框；`Esc` 仅收起浮层不误关外层弹窗。
+  - 四态容器统一固定高度 `36px`，切换父项目时下方属性网格零抖动。
+  - 同步替换 `EditModal` 与 `ConvertModal` 中的原生 `<select>`，消除 `1.6.0` 的原生下拉超长已知限制。
+- **Inbox 记事本模式与行内录入（`src/components/GenericListView.tsx`、`src/styles/index.css`）**：
+  - `Inbox` 视图采用单层 `--bg-surface` + 细分隔线扁平清单，底部常驻 `记一条灵感，回车添加，可粘贴多行…` 行内输入框（支持多行粘贴自动拆条）。
+  - 移除 `Inbox` 顶栏重复的 `＋ 新建` 按钮；按全局 `Enter` 直接聚焦到行内输入框；空列表时同样直接展示输入框。
+
+### 修复
+- **时间选择器快捷预设基准修复（`src/components/TimeWheel.tsx`）**：
+  - `+15分` / `+1小时` / `整点` 改为基于**表盘当前显示的时间**计算（支持连点累加与跨天进位）；仅当表盘时间早于当前实际时间或无效时兜底取 `Date.now()`。
+
+### 工程
+- 版本号同步更新至 `1.6.1`（`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src/App.tsx`、`src-tauri/Cargo.lock`）。
+- 四项自检：`npx tsc --noEmit`、`npm test`（`18/18` 文件，`215/215` 用例）、`npm run build`、`cargo build --manifest-path src-tauri/Cargo.toml` 全部通过。
+
+### 已知限制
+- `归档（Archive）` 工具栏入口继续保持隐藏（`showClean = false`）。
+
+---
+
 ## 1.6.0（2026-12-27）
 
 本次为 **全站 UI 统一收口与交互精修**：统一 5 档字号体系、共享 UI 原语与全站 19 个弹窗规范；升级主题微缩预览卡、紧凑双列编辑弹窗与转习惯开关、惯性鼓轮时间选择器、可拖拽 24h 时段分界线滑块，以及无闪烁实感空槽拖拽系统；同时回归独立微卡片事务条并优化 `Next Actions` 窄栏元信息防截断。零数据库迁移，兼容既有全部数据与业务流程。
