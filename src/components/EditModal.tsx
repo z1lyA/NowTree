@@ -7,6 +7,7 @@ import Modal from "./common/Modal";
 import SegmentedControl from "./common/SegmentedControl";
 import DeleteSubtreeModal from "./DeleteSubtreeModal";
 import TransactionForm, { type TxFormValues } from "./TransactionForm";
+import ParentPicker from "./ParentPicker";
 import NextToggleButton from "./NextToggleButton";
 import { useTxStore } from "../store/useTxStore";
 import { normalizeDeadline, resolveDeadline, type Transaction } from "../types/transaction";
@@ -258,21 +259,12 @@ export default function EditModal({ tx, onClose, inbox, onDelete, hideCategory, 
         onCancel={onClose}
         onSubmit={handleSave}
         parentSelect={
-          <div className="field">
-            <span className="tx-prop-label">父事务</span>
-            <select
-              className="deadline-select parent-select"
-              value={parentId ?? ""}
-              onChange={(e) => setParentId(e.target.value ? Number(e.target.value) : null)}
-            >
-              <option value="">无</option>
-              {parentOptions.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.title}
-                </option>
-              ))}
-            </select>
-          </div>
+          <ParentPicker
+            options={parentOptions}
+            value={parentId}
+            onChange={setParentId}
+            disabledReason={descendantCount > 0 ? "含子任务，不可归入其他项目" : undefined}
+          />
         }
         repeatSlot={
           !inbox ? (

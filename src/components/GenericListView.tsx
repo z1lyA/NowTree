@@ -8,7 +8,7 @@
 // 0.1.11：灵感无时间/优先度，故去掉排序按钮（inbox 模式）；多选进入后批量功能以边框分组；圆形选中框。
 // 0.1.16：备注默认一行收起，点击展开，点其它地方自动收起（useNoteExpand + Note）。
 // 0.1.17：跨类别拖到左侧导航栏改类别（inbox↔类别禁止互转）。
-import { useEffect, useMemo, useState, useCallback } from "react";
+import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { useTxStore } from "../store/useTxStore";
 import type { Category, Transaction } from "../types/transaction";
 import {
@@ -34,6 +34,7 @@ import { buildCategoryPatch, canShowInNext, mergeSnapshotsForRestore, nextToggle
 import ListToolbar from "./ListToolbar";
 import NextToggleButton from "./NextToggleButton";
 import ViewHeader from "./common/ViewHeader";
+import Icon from "./common/Icon";
 import IconButton from "./common/IconButton";
 import EmptyState from "./common/EmptyState";
 import BatchBar from "./common/BatchBar";
@@ -52,6 +53,7 @@ export default function GenericListView({ mode }: GenericListViewProps) {
     error,
     loadInbox,
     loadActive,
+    createTx,
     removeInbox,
     updateTx,
     toggleComplete,
@@ -65,6 +67,10 @@ export default function GenericListView({ mode }: GenericListViewProps) {
   const [editing, setEditing] = useState<Transaction | null>(null);
   const [converting, setConverting] = useState<Transaction | null>(null);
   const [adding, setAdding] = useState(false);
+  // Inbox 记事本模式：行内直接输入 + 支持多行粘贴（对齐 ProjectListView，零打断收集心流）
+  const [inlineDraft, setInlineDraft] = useState("");
+  const inlineInputRef = useRef<HTMLInputElement>(null);
+  const inlineSubmittingRef = useRef(false);
   // Inbox 批量转换队列（0.1.13）
   const [batchQueue, setBatchQueue] = useState<Transaction[]>([]);
   const [batchIdx, setBatchIdx] = useState(0);
@@ -126,12 +132,69 @@ export default function GenericListView({ mode }: GenericListViewProps) {
     return () => window.removeEventListener("keydown", onEsc);
   }, [selMode, setSelected, setSelMode]);
 
-  // 监听全局「快速新增」事件（App 在按 Enter 时派发）
+  // 监听全局「快速新增」事件（App 在按 Enter 时派发）：
+  // Inbox 记事本模式直接聚焦行内输入框（零打断），其余类别仍打开 AddModal。
+  const focusInlineInput = useCallback(() => {
+    inlineInputRef.current?.scrollIntoView({ block: "nearest" });
+    inlineInputRef.current?.focus();
+  }, []);
+
   useEffect(() => {
-    const h = () => setAdding(true);
+    const h = () => {
+      if (inboxMode) focusInlineInput();
+      else setAdding(true);
+    };
     window.addEventListener("nowtree:quick-add", h);
     return () => window.removeEventListener("nowtree:quick-add", h);
-  }, []);
+  }, [inboxMode, focusInlineInput]);
+
+  async function submitInlineInbox() {
+    const title = inlineDraft.trim();
+    if (!title || inlineSubmittingRef.current) return;
+    inlineSubmittingRef.current = true;
+    try {
+      await createTx({
+        title,
+        category: null,
+        status: "inbox",
+        priority: 1,
+        deadline_type: "none",
+        deadline_date: null,
+        reminder_time: null,
+      });
+      setInlineDraft("");
+      requestAnimationFrame(() => focusInlineInput());
+    } finally {
+      inlineSubmittingRef.current = false;
+    }
+  }
+
+  async function handleInlineInboxPaste(e: React.ClipboardEvent<HTMLInputElement>) {
+    const text = e.clipboardData.getData("text");
+    if (!/\r?\n/.test(text)) return;
+    e.preventDefault();
+    const lines = text.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    if (lines.length === 0 || inlineSubmittingRef.current) return;
+    inlineSubmittingRef.current = true;
+    try {
+      for (const title of lines) {
+        await createTx({
+          title,
+          category: null,
+          status: "inbox",
+          priority: 1,
+          deadline_type: "none",
+          deadline_date: null,
+          reminder_time: null,
+        });
+      }
+      setInlineDraft("");
+      showToast(`已记录 ${lines.length} 条灵感`);
+      requestAnimationFrame(() => focusInlineInput());
+    } finally {
+      inlineSubmittingRef.current = false;
+    }
+  }
 
 
   // ===== 工具栏动作（统一收口到 useListActions，0.1.20 B3；1.1.6 去掉二次确认）=====
@@ -250,7 +313,11 @@ export default function GenericListView({ mode }: GenericListViewProps) {
 
   return (
     <section className={"view " + (inboxMode ? "inbox-view" : "category-view")}>
-      <ViewHeader title={titleText} count={items.length} onCreate={() => setAdding(true)}>
+      <ViewHeader
+        title={titleText}
+        count={items.length}
+        onCreate={inboxMode ? undefined : () => setAdding(true)}
+      >
         <ListToolbar
           iconOnly
           showSelectToggle={false}
@@ -297,13 +364,13 @@ export default function GenericListView({ mode }: GenericListViewProps) {
       <div className="list-body" ref={containerRef}>
         {loading && <p className="muted">加载中…</p>}
         {error && <p className="error">出错了：{error}</p>}
-        {!loading && items.length === 0 && (
+        {!loading && !inboxMode && items.length === 0 && (
           <EmptyState>
-            {inboxMode ? "暂无灵感记录" : `暂无 ${CATEGORY_LABELS[mode as Category]} 事务`}
+            {`暂无 ${CATEGORY_LABELS[mode as Category]} 事务`}
           </EmptyState>
         )}
 
-        {ordered.length > 0 && (
+        {(ordered.length > 0 || (inboxMode && !loading)) && (
           <ul className="tx-list tx-panel">
             {ordered.map((t) => (
               <li
@@ -428,6 +495,37 @@ export default function GenericListView({ mode }: GenericListViewProps) {
                 )}
               </li>
             ))}
+            {inboxMode && !selMode && (
+              <li
+                className="tx-item inbox-inline-add"
+                onClick={() => inlineInputRef.current?.focus()}
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                <Icon name="add" size={14} className="tx-inline-add-icon" />
+                <input
+                  ref={inlineInputRef}
+                  type="text"
+                  className="tx-inline-add-input"
+                  placeholder="记一条灵感，回车添加，可粘贴多行…"
+                  aria-label="新增灵感"
+                  value={inlineDraft}
+                  onChange={(e) => setInlineDraft(e.target.value)}
+                  onPaste={(e) => void handleInlineInboxPaste(e)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      void submitInlineInbox();
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setInlineDraft("");
+                      e.currentTarget.blur();
+                    }
+                  }}
+                />
+              </li>
+            )}
           </ul>
         )}
       </div>

@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Modal from "./common/Modal";
 import TransactionForm, { type TxFormValues } from "./TransactionForm";
+import ParentPicker from "./ParentPicker";
 import { useTxStore } from "../store/useTxStore";
 import { normalizeDeadline, resolveDeadline, type Transaction } from "../types/transaction";
 
@@ -74,21 +75,11 @@ export default function ConvertModal({ tx, onClose, onConverted }: ConvertModalP
         onCancel={onClose}
         onSubmit={handleSubmit}
         parentSelect={
-          <div className="field">
-            <span>父事务</span>
-            <select
-              className="deadline-select parent-select"
-              value={parentId ?? ""}
-              onChange={(e) => setParentId(e.target.value ? Number(e.target.value) : null)}
-            >
-              <option value="">无</option>
-              {projectParents.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.title}
-                </option>
-              ))}
-            </select>
-          </div>
+          <ParentPicker
+            options={projectParents}
+            value={parentId}
+            onChange={setParentId}
+          />
         }
       />
     </Modal>

@@ -24,7 +24,8 @@ export type IconName =
   | "close"
   | "check"
   | "convert" // 批量转换（循环箭头）
-  | "select"; // 多选
+  | "select" // 多选
+  | "search"; // 搜索
 
 const PATHS: Record<IconName, ReactNode> = {
   deadline: (
@@ -81,6 +82,12 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <rect x="4" y="5" width="6" height="6" rx="1.5" />
       <path d="M14 8h6M4 17l2 2 4-4M14 17h6" />
+    </>
+  ),
+  search: (
+    <>
+      <circle cx="11" cy="11" r="7" />
+      <path d="M20 20l-3.5-3.5" />
     </>
   ),
 };

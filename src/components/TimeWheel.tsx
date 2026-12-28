@@ -328,8 +328,18 @@ export function ReminderTimePopover({
     onChange(candidate);
   }
 
+  // 以表盘当前显示时间为基准计算快捷预设；若当前显示值早于实际现在或无效，则兜底取实际现在
+  function baseTime(): Date {
+    const parsed = date ? new Date(`${date}T${pad2(hour)}:${pad2(min)}:00`) : new Date(NaN);
+    const now = Date.now();
+    if (!Number.isFinite(parsed.getTime()) || parsed.getTime() < now) {
+      return new Date(now);
+    }
+    return parsed;
+  }
+
   function applyOffsetMinutes(addMinutes: number) {
-    const base = new Date(Date.now() + addMinutes * 60_000);
+    const base = new Date(baseTime().getTime() + addMinutes * 60_000);
     const nextDate = formatDateKey(base);
     const nextHour = base.getHours();
     const nextMin = base.getMinutes();
@@ -340,7 +350,7 @@ export function ReminderTimePopover({
   }
 
   function applyNextHour() {
-    const base = new Date();
+    const base = baseTime();
     base.setHours(base.getHours() + 1, 0, 0, 0);
     const nextDate = formatDateKey(base);
     const nextHour = base.getHours();
