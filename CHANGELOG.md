@@ -4,6 +4,49 @@
 
 ---
 
+## 1.7.0（2026-12-29）
+
+本次为 **双岛毛玻璃视觉升级、博物志尤加利树与两页统计视图重构**：主窗口升级为无边框双岛毛玻璃外壳与沉浸顶栏；列表与弹窗全面引入圆环优先级、画布流玻璃质感与克制弹簧动效，并支持 `Ctrl+Z` / `Cmd+Z` 快捷撤销；左下角成长树升级为「博物志精绘尤加利树」与三时段克制氛围（早间蓝露 / 午间薄云 / 晚间弯月萤火），点击即打开「林子」画廊弹窗；`Stats` 重构为两页零滚动视图（`月度` / `总览`）。零数据库迁移，兼容既有全部数据与业务流程。
+
+### 新功能
+- **自定义无边框沉浸顶栏（`src/components/TitleBar.tsx`、`src/utils/titlebarClock.ts`、`src-tauri/tauri.conf.json`、`src-tauri/capabilities/default.json`）**：
+  - 主窗口切换为无边框（`decorations: false`），顶栏左侧展示动态时段胶囊（早间 / 午间 / 晚间 / 休息）与日期，右侧提供 Win11 比例最小化 / 最大化还原 / 关闭按钮（关闭沿用既有确认流程），支持整分钟精准刷新与时段分界线同步。
+- **博物志精绘尤加利树与三时段氛围（`src/components/EucalyptusTree.tsx`、`src/services/treeService.ts`、`src/hooks/useClockSlot.ts`、`docs/adr/0003-scene-aware-tree-ambient.md`）**：
+  - 全新声明式 SVG 尤加利树，预留 `species` 物种扩展接口；按当前时段与完成状态驱动三时段克制氛围（早间叶尖蓝露 / 午间漂浮薄云 / 晚间弯月萤火），支持微幅摇曳与 `prefers-reduced-motion` 降级。
+  - 完成普通事务、子任务或习惯打卡/今日补勾时，同步触发成长树与氛围脉冲反馈（跳过、撤销、往日补勾不误触发）。
+- **「林子」画廊弹窗（`src/components/stats/ForestModal.tsx`）**：
+  - 点击左下角成长树直接打开「林子」弹窗，横向展示历月尤加利树并带无柄箭头滚动，点击任意月份即可跳转至 `Stats` 的对应月度视图。
+- **两页零滚动统计视图与月度报告服务（`src/components/StatsView.tsx`、`src/components/stats/*`、`src/services/monthReportService.ts`、`src/services/statsService.ts`）**：
+  - **月度页**：`月度热力` 日历 + `时段节奏`（24h 柱状图、均线与早/午/晚/休占比）+ `星期节奏` + 底部月度摘要与 4 色分类构成（`Next` / `Project` / `Waiting` / `Someday` 区分配色，复用 `filterTreeRows` 防父子双计）。
+  - **总览页**：`累计完成概况`、`累计灵感转化`、`积压清单`（`久置 Waiting` / `久置 Someday` 各最多 4 条）与 `年度热力`（独立大格年度热力，无数据月份带淡底色与图例）。
+  - 两侧提供无柄翻页箭头与底部页码指示；常规切回 `Stats` 时默认回到当前月份。
+- **`Ctrl+Z` / `Cmd+Z` 快捷撤销（`src/utils/globalKeys.ts`、`src/hooks/useToast.ts`）**：
+  - 新增 `shouldTriggerUndoToast` 纯判定逻辑，在非文本输入、无弹窗时支持按键直接触发当前提示条的撤销动作（焦点停留在按钮或事务行上也可用）。
+
+### 优化
+- **双岛毛玻璃外壳、独立微卡与动效精修（`src/styles/index.css`、`src/styles/reminder.css`、`src/utils/motion.ts`）**：
+  - 统一 AA 对比度深浅主题令牌与 `--tree-*` 植物配色变量；列表全面去套娃，采用独立微卡与圆环优先级样式。
+  - 引入 `framer-motion` 共享弹簧原语（列表增删/排序、弹窗进出场、`SegmentedControl` 滑块、`BatchBar` 底部毛玻璃胶囊），拖拽浮层改用 `createPortal` 挂至 `body` 避免 `backdrop-filter` 包含块导致光标偏移。
+  - 统一按钮与分段器居中基座，修正 Windows 中文字形下沉问题；`ThemeModal` 升级为双岛毛玻璃 + 尤加利青微缩预览 SVG（50/50 零锯齿裁切）；`Modal` 退场动画期间自动禁用点击与 `Esc` 防止重复触发。
+  - 统计页与「林子」弹窗全量对齐 5 档 `--fs-*` 字号体系，统一四字并列卡片标题（`月度热力` / `时段节奏` / `星期节奏` / `积压清单` / `年度热力`）。
+
+### 修复
+- **统计视图月度/年度切换与状态残留修复**：
+  - 修复 `.td-cal-card .month-grid` 误覆盖 `.month-grid.compact` 导致年视图单元格暴胀溢出的问题。
+  - 修复常规导航切回 `Stats` 时未清理 `treeMonthRequest` 导致仍停留在旧月份的问题。
+  - 修复 `monthReportService` 热力统计包含含未删子任务父 `Project` 导致与树计数不一致的问题。
+
+### 工程
+- 新增/扩展测试：`src/services/monthReportService.test.ts`、`src/services/treeService.test.ts`、`src/utils/titlebarClock.test.ts`、`src/utils/globalKeys.test.ts`、`src/services/statsService.test.ts`、`src/store/useTxStore.test.ts`。
+- 版本号同步更新至 `1.7.0`（`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src/App.tsx`、`src-tauri/Cargo.lock`）。
+- 四项自检：`npx tsc --noEmit`、`npm test`（`20/20` 文件，`233/233` 用例）、`npm run build`、`cargo build --manifest-path src-tauri/Cargo.toml` 全部通过。
+
+### 已知限制
+- `归档（Archive）` 工具栏入口继续保持隐藏（`showClean = false`）。
+- `src/components/stats/ForestCard.tsx` 仍保留在仓库内（当前已由 `ForestModal` 承接）。
+
+---
+
 ## 1.6.1（2026-12-28）
 
 本次为 **Inbox 记事本模式、父事务选择器升级与时间滚轮细节修复**：新增按需折叠 + 3 行可滚标签云 `ParentPicker`，统一替换编辑窗与「整理为正式事务」窗中的老式原生下拉框；`Inbox` 升级为扁平细分隔线记事本 + 行内直接输入与多行粘贴；并修复时间选择器快捷预设的基准时间问题。
