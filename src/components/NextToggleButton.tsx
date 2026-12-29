@@ -34,6 +34,8 @@ export default function NextToggleButton({
         className={showInNext ? "tx-next-pin is-in-next" : "tx-next-pin"}
         onClick={(e) => {
           e.stopPropagation();
+          // 鼠标点击移出/加入 Next 后立即失焦，避免按钮残留焦点触发父行 :focus-within 常亮。
+          if (e.detail > 0) e.currentTarget.blur();
           onBeforeToggle?.();
           updateTx(t.id, nextTogglePatch(!showInNext));
         }}

@@ -69,6 +69,8 @@ export function getSlotBounds(): SlotBounds {
   return cache;
 }
 
+export const SLOT_BOUNDS_EVENT = "nowtree:slot-bounds-changed";
+
 // 保存分界线并刷新缓存。校验交给调用方（SlotBoundsModal）保证合法，此处仍做兜底。
 export function setSlotBounds(b: SlotBounds): void {
   const safe: SlotBounds = {
@@ -81,6 +83,9 @@ export function setSlotBounds(b: SlotBounds): void {
     localStorage.setItem(KEY, JSON.stringify(cache));
   } catch {
     /* 存储异常忽略，内存缓存已更新 */
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(SLOT_BOUNDS_EVENT));
   }
 }
 

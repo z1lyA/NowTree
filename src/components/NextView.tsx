@@ -669,6 +669,7 @@ export default function NextView({
       overHalfRef.current = null;
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cleanup);
       slotDragRef.current = null;
       setDragId(null);
       setOverSlot(null);
@@ -683,6 +684,7 @@ export default function NextView({
     timer = window.setTimeout(begin, LONG_PRESS_MS);
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cleanup);
   }
 
   // 0.1.20：原 NextRow 函数组件已收敛为共享 TxRow（见 ./TxRow）。

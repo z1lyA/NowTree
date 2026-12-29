@@ -176,9 +176,18 @@ export function enterDragVisuals() {
 }
 
 export function exitDragVisuals() {
+  const wasDragging = document.body.classList.contains("dragging-active");
   document.body.style.userSelect = "";
   document.body.style.cursor = "";
   document.body.classList.remove("dragging-active");
+  // 仅在真正进入过拖拽后释放被拖行的 DOM 焦点，避免 pointerdown 赋予的焦点在松手后让 :focus-within / :focus-visible 持续高亮；
+  // 普通单击/未达长按阈值取消时不动焦点，保留键盘操作体验。
+  if (wasDragging) {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.matches("[data-tx-row-body]")) {
+      active.blur();
+    }
+  }
 }
 
 // 长按/拖拽进行中，若位移超过阈值则视为「滑动 / 滚动 / 选择文字」而非拖拽，应取消。

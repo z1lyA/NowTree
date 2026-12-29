@@ -434,6 +434,7 @@ export function useListDrag() {
         clearHover();
         window.removeEventListener("pointermove", move);
         window.removeEventListener("pointerup", up);
+        window.removeEventListener("pointercancel", cleanup);
         ref.current.dragId = null;
         ref.current.listRoot = null;
         ref.current.scroller = null;
@@ -456,6 +457,7 @@ export function useListDrag() {
       timer = window.setTimeout(begin, LONG_PRESS_MS);
       window.addEventListener("pointermove", move);
       window.addEventListener("pointerup", up);
+      window.addEventListener("pointercancel", cleanup);
     },
     [],
   );

@@ -10,6 +10,7 @@ import HabitsView from "./components/HabitsView";
 import StatsView from "./components/StatsView";
 import { NAV_ICONS, type NavIconKey } from "./components/navIcons";
 import EucalyptusTree from "./components/EucalyptusTree";
+import TitleBar from "./components/TitleBar";
 import HistoryModal from "./components/HistoryModal";
 import TrashDrop from "./components/TrashDrop";
 import NextDrop from "./components/NextDrop";
@@ -135,7 +136,7 @@ export default function App() {
   }, [inbox.length, active, todayKey]);
 
   // 0.1.19：toast / 主题 / 提醒扫描 / 跨零点自动更新 抽离为独立 hook，降低 App 体积。
-  const { toast, toastAction, showToast } = useToast();
+  const { toast, toastAction, showToast, dismissToast } = useToast();
   const { theme, chooseTheme } = useTheme();
   useReminderScan(checkReminders);
   // 1.1.5：精确到点的提醒调度（Rust 定时 + 前端兜底），不再等 30 秒轮询。
@@ -347,9 +348,27 @@ export default function App() {
   }
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-tauri-drag-region>
       <aside className="sidebar">
-        <div className="brand">NowTree</div>
+        <div className="brand" data-tauri-drag-region>
+          <svg
+            className="brand-mark"
+            viewBox="0 0 24 24"
+            width="18"
+            height="18"
+            fill="none"
+            aria-hidden="true"
+          >
+            <rect x="2" y="2" width="20" height="20" rx="6" fill="currentColor" opacity="0.18" />
+            <path
+              d="M12 18V8.5M12 12c-2.2 0-3.8-1.4-4-3.3 2.1-.1 3.7 1.1 4 3.3zM12 10.2c2.1 0 3.7-1.4 3.9-3.2-2-.1-3.6 1-3.9 3.2z"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+            />
+          </svg>
+          <span>NowTree</span>
+        </div>
         <nav className="nav">
           {NAV.map((n) => (
             <Fragment key={n.key}>
@@ -380,7 +399,7 @@ export default function App() {
           ))}
         </nav>
 
-        {/* 1.5.0：侧栏底部裸放月度尤加利树（零边框、零常驻文字，方案 A 饱满展示；点击跳转 Stats 林子） */}
+        {/* 2.0.0：侧栏底部玻璃树坞（严守 ADR-0002 月度尤加利树与零惩罚暖点；点击跳转 Stats 林子） */}
         <button
           type="button"
           className="sidebar-tree"
@@ -398,10 +417,16 @@ export default function App() {
             showAmbientSun={hasHabitToday}
             pulseKey={treePulseKey}
             ambientPulseKey={treeAmbientPulseKey}
-            width={176}
-            height={132}
+            width={168}
+            height={126}
             ariaLabel={treeTooltip}
           />
+          <span className="tree-dock-cap">
+            {hasHabitToday && <span className="tree-dock-dot" aria-hidden="true" />}
+            <span>
+              {currentMonthKey.slice(5, 7)}月 · {monthlyTree.activeDays}天活跃
+            </span>
+          </span>
         </button>
 
         {/* 左下角：版本 + 更多菜单（历史 / 主题 / 设置 / 更新） */}
@@ -511,17 +536,20 @@ export default function App() {
           <div className="side-menu-motto">种一棵树最好的时间是十年前，其次是现在</div>
         </div>
       )}
-      <main className="content">
-        {view === "inbox" && <InboxView />}
-        {view === "next" && (
-          <NextView openSlot={openSlot} setOpenSlot={setOpenSlot} focusOpen={focusOpen} />
-        )}
-        {view === "project" && <ProjectListView />}
-        {view === "waiting" && <CategoryListView category="waiting" />}
-        {view === "someday" && <CategoryListView category="someday" />}
-        {view === "habits" && <HabitsView />}
-        {view === "stats" && <StatsView forestScrollKey={forestScrollKey} />}
-      </main>
+      <div className="main-shell">
+        <TitleBar />
+        <main className="content">
+          {view === "inbox" && <InboxView />}
+          {view === "next" && (
+            <NextView openSlot={openSlot} setOpenSlot={setOpenSlot} focusOpen={focusOpen} />
+          )}
+          {view === "project" && <ProjectListView />}
+          {view === "waiting" && <CategoryListView category="waiting" />}
+          {view === "someday" && <CategoryListView category="someday" />}
+          {view === "habits" && <HabitsView />}
+          {view === "stats" && <StatsView forestScrollKey={forestScrollKey} />}
+        </main>
+      </div>
 
       {historyOpen && <HistoryModal onClose={() => setHistoryOpen(false)} />}
       {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
@@ -634,7 +662,12 @@ export default function App() {
             <button
               className="toast-action"
               type="button"
-              onClick={() => toastAction.onClick()}
+              onClick={() => {
+                // 先收起当前 toast，再执行回调：若回调本身会再弹新 toast（如「已恢复」），不会被误清。
+                const action = toastAction;
+                dismissToast();
+                action.onClick();
+              }}
             >
               {toastAction.label}
             </button>

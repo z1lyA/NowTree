@@ -2,6 +2,7 @@
 // 视觉复用 1.3.3 起 Next 视图已验证的 .batch-bar-floating，后续各列表视图统一走这里，
 // 不再出现行内虚线批操作条。「移动到…」下拉与 ListToolbar 行为一致（点外部关闭）。
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { Category } from "../../types/transaction";
 import { CATEGORIES, CATEGORY_LABELS } from "../../types/transaction";
 
@@ -36,7 +37,7 @@ export default function BatchBar({
     return () => document.removeEventListener("mousedown", handler);
   }, [moveOpen]);
 
-  return (
+  return createPortal(
     <div className="batch-bar batch-bar-floating" role="toolbar" aria-label="批量操作">
       <span className="batch-count">已选 {count} 项</span>
       <span className="batch-sep" aria-hidden="true" />
@@ -85,6 +86,7 @@ export default function BatchBar({
       >
         删除（{count}）
       </button>
-    </div>
+    </div>,
+    document.body,
   );
 }

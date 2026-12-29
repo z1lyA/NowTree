@@ -3,6 +3,7 @@
 // 1.1.6：默认**不允许点遮罩关闭**——点空白处误触会把刚填的内容全丢掉；
 // 关闭统一走「× / Esc / 弹窗内的取消按钮」，需要放开时显式传 closeOnMask。
 import { useEffect } from "react";
+import { createPortal } from "react-dom";
 import type { ReactNode, KeyboardEvent } from "react";
 
 interface ModalProps {
@@ -47,7 +48,7 @@ export default function Modal({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose, closeOnEsc]);
 
-  return (
+  return createPortal(
     <div
       className="modal-overlay"
       onMouseDown={(e) => {
@@ -84,6 +85,7 @@ export default function Modal({
           {children}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

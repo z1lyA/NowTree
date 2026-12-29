@@ -25,5 +25,14 @@ export function useToast() {
     }, delay);
   }
 
-  return { toast, toastAction, showToast };
+  function dismissToast() {
+    if (toastTimer.current) {
+      window.clearTimeout(toastTimer.current);
+      toastTimer.current = null;
+    }
+    setToast(null);
+    setToastAction(null);
+  }
+
+  return { toast, toastAction, showToast, dismissToast };
 }
