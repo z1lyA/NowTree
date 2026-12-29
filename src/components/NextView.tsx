@@ -4,8 +4,11 @@
 //   拖回左栏则取消分配。分配的时段持久化到本地库，影响「启动弹窗」的今日任务。
 // 工具栏（一键清理 / 排序 / 多选）复用 CategoryListView 的同款逻辑，作用于全部 Next 事务。
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
 import { useTxStore } from "../store/useTxStore";
+import { getSlotBounds, SLOT_BOUNDS_EVENT, type SlotBounds } from "../utils/slotBounds";
+import { SLOT_FADE_TRANSITION } from "../utils/motion";
 import type { Transaction, TimeSlot } from "../types/transaction";
 import {
   byNextOrder,
@@ -45,7 +48,16 @@ import { mergeSnapshotsForRestore } from "../services/transactionService";
 
 const SLOTS: TimeSlot[] = ["morning", "noon", "evening"];
 
-// 1.3.1：三时段线性图标（早日出 / 午太阳 / 晚弯月），配合微色左竖线增强区分度
+const padHour = (h: number) => String(h).padStart(2, "0");
+
+function slotRangeText(slot: TimeSlot, b: SlotBounds): string {
+  if (slot === "morning") return `${padHour(b.morningStart)}–${padHour(b.noonStart)}`;
+  if (slot === "noon") return `${padHour(b.noonStart)}–${padHour(b.eveningStart)}`;
+  if (slot === "evening") return `${padHour(b.eveningStart)}–24`;
+  return "";
+}
+
+// 1.3.1：三时段线性图标（早日出 / 午太阳 / 晚弯月），取消竖线避免与内容冲突
 const SLOT_ICONS: Record<Exclude<TimeSlot, "none">, JSX.Element> = {
   morning: (
     <svg className="slot-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -83,6 +95,13 @@ export default function NextView({
   const [editingHabit, setEditingHabit] = useState<Transaction | null>(null);
   const [adding, setAdding] = useState(false);
   const { expandedNoteId, setExpandedNoteId, containerRef } = useNoteExpand();
+  const [slotBounds, setSlotBounds] = useState<SlotBounds>(() => getSlotBounds());
+
+  useEffect(() => {
+    const sync = () => setSlotBounds(getSlotBounds());
+    window.addEventListener(SLOT_BOUNDS_EVENT, sync);
+    return () => window.removeEventListener(SLOT_BOUNDS_EVENT, sync);
+  }, []);
 
   // 拖拽：dragId 当前拖动项；overSlot 悬停的栏（"left"=左栏）；overIdx 同栏内悬停目标行 id（排序指示）；overHalf 光标在目标行的上/下半（决定插上/插下）
   const [dragId, setDragId] = useState<number | null>(null);
@@ -768,6 +787,7 @@ export default function NextView({
       expandedNoteId={expandedNoteId}
       setExpandedNoteId={setExpandedNoteId}
       actions={renderRowActions(t)}
+      motionLayout={dragId == null ? "position" : false}
     />
   );
 
@@ -827,9 +847,12 @@ export default function NextView({
           <div className="next-panel-head">
             <span>未分配</span>
             <span className="next-panel-cnt">{left.length}</span>
+            <span className="next-panel-note">可直接勾选</span>
           </div>
           <ul className="tx-list">
-            {left.map(renderTxRow)}
+            <AnimatePresence initial={false}>
+              {left.map(renderTxRow)}
+            </AnimatePresence>
             {left.length === 0 && <li className="next-empty muted">暂无未分配事务</li>}
           </ul>
         </section>
@@ -844,7 +867,7 @@ export default function NextView({
               {SLOT_ICONS[activeSlot as Exclude<TimeSlot, "none">]}
               <span>{TIME_SLOT_LABELS[activeSlot]}</span>
               <span className="next-panel-cnt">{slotItems[activeSlot].length}</span>
-              {selMode && (
+              {selMode ? (
                 <button
                   type="button"
                   className="btn-ghost slot-selectall"
@@ -853,11 +876,21 @@ export default function NextView({
                 >
                   全选
                 </button>
+              ) : (
+                <span className="next-panel-note num">{slotRangeText(activeSlot, slotBounds)}</span>
               )}
             </div>
-            <ul className="tx-list">
-              {slotItems[activeSlot].map(renderTxRow)}
-            </ul>
+            <motion.ul
+              key={activeSlot}
+              className="tx-list"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={SLOT_FADE_TRANSITION}
+            >
+              <AnimatePresence initial={false}>
+                {slotItems[activeSlot].map(renderTxRow)}
+              </AnimatePresence>
+            </motion.ul>
           </div>
 
           {/* 另两个时段：并排缩略卡，点击切换为主区，支持直接拖入 */}
@@ -867,9 +900,17 @@ export default function NextView({
               return (
                 <div
                   key={slot}
+                  role="button"
+                  tabIndex={0}
                   className={`next-mini-card slot-${slot} ${overSlot === slot ? "drop-over" : ""}`}
                   data-slot={slot}
                   onClick={() => setOpenSlot(slot)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setOpenSlot(slot);
+                    }
+                  }}
                   title={`点击展开「${TIME_SLOT_LABELS[slot]}」`}
                 >
                   <div className="next-panel-head">

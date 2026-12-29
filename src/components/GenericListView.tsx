@@ -9,7 +9,9 @@
 // 0.1.16：备注默认一行收起，点击展开，点其它地方自动收起（useNoteExpand + Note）。
 // 0.1.17：跨类别拖到左侧导航栏改类别（inbox↔类别禁止互转）。
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import { useTxStore } from "../store/useTxStore";
+import { ROW_ANIMATE, ROW_EXIT, ROW_INITIAL, ROW_TRANSITION } from "../utils/motion";
 import type { Category, Transaction } from "../types/transaction";
 import {
   CATEGORY_LABELS,
@@ -372,9 +374,15 @@ export default function GenericListView({ mode }: GenericListViewProps) {
 
         {(ordered.length > 0 || (inboxMode && !loading)) && (
           <ul className="tx-list tx-panel">
+            <AnimatePresence initial={false}>
             {ordered.map((t) => (
-              <li
+              <motion.li
                 key={t.id}
+                layout={dragId == null ? "position" : false}
+                initial={ROW_INITIAL}
+                animate={ROW_ANIMATE}
+                exit={ROW_EXIT}
+                transition={ROW_TRANSITION}
                 data-drag-idx={t.id}
                 data-tx-row-body=""
                 tabIndex={0}
@@ -493,8 +501,9 @@ export default function GenericListView({ mode }: GenericListViewProps) {
                     )}
                   </div>
                 )}
-              </li>
+              </motion.li>
             ))}
+            </AnimatePresence>
             {inboxMode && !selMode && (
               <li
                 className="tx-item inbox-inline-add"

@@ -1,6 +1,8 @@
 // 1.3.0：习惯列表视图（目标点形态：名称 + 只读进度点/条 + 连续达标数字带单位，支持拖拽排序与拖到垃圾桶删除）。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import { useTxStore } from "../store/useTxStore";
+import { ROW_ANIMATE, ROW_EXIT, ROW_INITIAL, ROW_TRANSITION } from "../utils/motion";
 import { computeHabitProgress, isHabitTx } from "../services/habitService";
 import { byOrder, type Transaction } from "../types/transaction";
 import { useListDrag } from "../hooks/useListDrag";
@@ -90,12 +92,21 @@ export default function HabitsView() {
         <EmptyState>暂无习惯</EmptyState>
       ) : (
         <ul className="habit-list">
+          <AnimatePresence initial={false}>
           {habits.map((h) => {
             const p = computeHabitProgress(h, history, todayDate);
             return (
-              <li
+              <motion.li
                 key={h.id}
+                layout={dragId == null ? "position" : false}
+                initial={ROW_INITIAL}
+                animate={ROW_ANIMATE}
+                exit={ROW_EXIT}
+                transition={ROW_TRANSITION}
                 data-drag-idx={h.id}
+                tabIndex={0}
+                role="button"
+                aria-label={h.title}
                 className={
                   "habit-row draggable-row" +
                   (dragId === h.id ? " dragging" : "") +
@@ -119,6 +130,14 @@ export default function HabitsView() {
                     return;
                   }
                   setDetailHabitId(h.id);
+                }}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setDetailHabitId(h.id);
+                  }
                 }}
               >
                 <span className="habit-row-title">{h.title}</span>
@@ -148,9 +167,10 @@ export default function HabitsView() {
                     累计 {p.total} {p.unit}
                   </span>
                 </div>
-              </li>
+              </motion.li>
             );
           })}
+          </AnimatePresence>
         </ul>
       )}
 

@@ -13,7 +13,9 @@
 //   - 「加子步骤」改为「批量添加子事项」（连续弹窗，逐个生成子事项直至退出）；
 //   - 布局修复：父事务行右侧工具栏不再挤压子列表，子列表可拉到最右边。
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import { useTxStore } from "../store/useTxStore";
+import { ROW_ANIMATE, ROW_EXIT, ROW_INITIAL, ROW_TRANSITION, UI_EASE } from "../utils/motion";
 import type { Transaction } from "../types/transaction";
 import { byOrder, byPriority, byTime, byCompletion, CAT_MAP } from "../types/transaction";
 import EditModal from "./EditModal";
@@ -399,6 +401,7 @@ export default function ProjectListView() {
 
       {projectsOrdered.length > 0 && (
       <ul className="tx-list tx-panel">
+        <AnimatePresence initial={false}>
         {projectsOrdered.map((p) => {
           const kids = childrenOf(p.id);
           // 0.1.13：父事务完成态由子事务派生——全部子事务完成则父项视为完成，
@@ -411,8 +414,13 @@ export default function ProjectListView() {
             (p.priority != null ? ` pri-row-${p.priority}` : "");
           const isExpanded = expanded.has(p.id);
           return (
-            <li
+            <motion.li
               key={p.id}
+              layout={dragId == null ? "position" : false}
+              initial={ROW_INITIAL}
+              animate={ROW_ANIMATE}
+              exit={ROW_EXIT}
+              transition={ROW_TRANSITION}
               data-drag-idx={p.id}
               data-parent-id={p.id}
               data-tx-row-body=""
@@ -587,9 +595,18 @@ export default function ProjectListView() {
                 )}
               </div>
 
-              {/* 0.1.16 / 2.0：子列表作为父 li 的直接子节点，展开时沿细引导竖线缩进 */}
+              {/* 0.1.16 / 2.0：子列表作为父 li 的直接子节点，展开时沿细引导竖线缩进为独立微卡 */}
+              <AnimatePresence initial={false}>
               {isExpanded && (kids.length > 0 || inlineAddFor === p.id) && (
-                <ul className="tx-children">
+                <motion.ul
+                  key={`children-${p.id}`}
+                  className="tx-children"
+                  initial={{ opacity: 0, height: 0, overflow: "hidden" }}
+                  animate={{ opacity: 1, height: "auto", transitionEnd: { overflow: "visible" } }}
+                  exit={{ opacity: 0, height: 0, overflow: "hidden" }}
+                  transition={{ duration: 0.15, ease: UI_EASE }}
+                >
+                  <AnimatePresence initial={false}>
                   {kids.map((c) => {
                     const cClass =
                       "tx-child" +
@@ -599,6 +616,7 @@ export default function ProjectListView() {
                       <TxRow
                         key={c.id}
                         tx={c}
+                        motionLayout={dragId == null ? "position" : false}
                         className={
                           cClass + " draggable-row" +
                           (selMode ? " sel-clickable" : "") +
@@ -684,6 +702,7 @@ export default function ProjectListView() {
                       />
                     );
                   })}
+                  </AnimatePresence>
                   {inlineAddFor === p.id && (
                     <li
                       className="tx-child tx-child-inline-add"
@@ -719,11 +738,13 @@ export default function ProjectListView() {
                       />
                     </li>
                   )}
-                </ul>
+                </motion.ul>
               )}
-            </li>
+              </AnimatePresence>
+            </motion.li>
           );
         })}
+        </AnimatePresence>
       </ul>
       )}
       </div>

@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useState, useRef } from "react";
+import { motion } from "framer-motion";
 import { appDataDir, join } from "@tauri-apps/api/path";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
@@ -539,15 +540,23 @@ export default function App() {
       <div className="main-shell">
         <TitleBar />
         <main className="content">
-          {view === "inbox" && <InboxView />}
-          {view === "next" && (
-            <NextView openSlot={openSlot} setOpenSlot={setOpenSlot} focusOpen={focusOpen} />
-          )}
-          {view === "project" && <ProjectListView />}
-          {view === "waiting" && <CategoryListView category="waiting" />}
-          {view === "someday" && <CategoryListView category="someday" />}
-          {view === "habits" && <HabitsView />}
-          {view === "stats" && <StatsView forestScrollKey={forestScrollKey} />}
+          <motion.div
+            key={view}
+            className="view-stage"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+          >
+            {view === "inbox" && <InboxView />}
+            {view === "next" && (
+              <NextView openSlot={openSlot} setOpenSlot={setOpenSlot} focusOpen={focusOpen} />
+            )}
+            {view === "project" && <ProjectListView />}
+            {view === "waiting" && <CategoryListView category="waiting" />}
+            {view === "someday" && <CategoryListView category="someday" />}
+            {view === "habits" && <HabitsView />}
+            {view === "stats" && <StatsView forestScrollKey={forestScrollKey} />}
+          </motion.div>
         </main>
       </div>
 

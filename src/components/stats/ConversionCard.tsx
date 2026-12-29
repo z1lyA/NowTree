@@ -23,12 +23,13 @@ function Period({ label, data }: { label: string; data: PeriodConversion }) {
   return (
     <div className="stats-period">
       <div className="stats-big sm">{data.converted}<span className="stats-unit">条</span></div>
-      <div className="stats-period-line">
-        <span className="stats-label">{label}</span>
-        <span className="stats-dot">·</span>
-        平均 {avgText(data)}
-        <span className="stats-dot">·</span>
-        转化 {rateText(data)}
+      <div className="stats-period-text">
+        <div className="stats-label">{label}</div>
+        <div className="stats-period-line num">
+          平均 {avgText(data)}
+          <span className="stats-dot">·</span>
+          转化 {rateText(data)}
+        </div>
       </div>
     </div>
   );

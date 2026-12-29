@@ -14,6 +14,7 @@ import {
 import {
   buildForestMonths,
   hasHabitCompletedOnDay,
+  summarizeMonthTree,
 } from "../services/treeService";
 import HourStrip from "./stats/HourStrip";
 import MonthGrid from "./stats/MonthGrid";
@@ -107,6 +108,11 @@ export default function StatsView({ forestScrollKey = 0 }: { forestScrollKey?: n
   const cleanup = useMemo(
     () => cleanupStats(rows, includeHabits, todayDate),
     [rows, includeHabits, todayDate],
+  );
+  const currentMonthKey = todayKey.slice(0, 7);
+  const currentMonthTree = useMemo(
+    () => summarizeMonthTree(rows, currentMonthKey, todayDate),
+    [rows, currentMonthKey, todayDate],
   );
   // 林子固定排除习惯、往月 cap = 1，不随顶栏「包含习惯」开关变化，与侧栏月度树保持同口径
   const forestMonths = useMemo(
@@ -224,8 +230,11 @@ export default function StatsView({ forestScrollKey = 0 }: { forestScrollKey?: n
 
   return (
     <section className="view stats-view">
-      <header className="view-header">
-        <h2>Stats</h2>
+      <header className="view-header ui-view-header">
+        <div className="ui-view-header-left">
+          <h2>Stats</h2>
+          <span className="count-badge">{currentMonthKey}</span>
+        </div>
         <label className="history-habit-toggle stats-habit-toggle">
           <input
             type="checkbox"
@@ -343,10 +352,8 @@ export default function StatsView({ forestScrollKey = 0 }: { forestScrollKey?: n
         </div>
 
         <div className="stats-two">
-          <div className="stats-left-col">
-            <SummaryCard stats={summary} />
-            <ConversionCard stats={conversion} />
-          </div>
+          <SummaryCard stats={summary} completedTotal={cleanup.completedTotal} />
+          <ConversionCard stats={conversion} />
           <CleanupCard stats={cleanup} />
         </div>
 
@@ -354,6 +361,8 @@ export default function StatsView({ forestScrollKey = 0 }: { forestScrollKey?: n
           cardRef={forestRef}
           months={forestMonths}
           hasHabitToday={hasHabitToday}
+          activeDays={currentMonthTree.activeDays}
+          treeDoneCount={currentMonthTree.doneCount}
         />
       </div>
 

@@ -1,12 +1,20 @@
 // 0.1.20 / 2.0：共享事务条组件。
 // 2.0 改为扁平细分隔线清单 + 双行信息层级（第 1 行标题+行尾操作，第 2 行裸排 .tx-meta 线性图标）
 // + 常规行主体可单击/Enter 编辑（data-tx-row-body，避开全局 Enter 快速新建）。
+import { type HTMLAttributes, type ReactNode } from "react";
+import { motion, useAnimationControls, type HTMLMotionProps } from "framer-motion";
 import type { Transaction } from "../types/transaction";
 import { txMetaItems } from "../services/txMeta";
 import { playCheckSound } from "../utils/checkSound";
+import {
+  CHECK_POP_SPRING,
+  ROW_ANIMATE,
+  ROW_EXIT,
+  ROW_INITIAL,
+  ROW_TRANSITION,
+} from "../utils/motion";
 import Icon from "./common/Icon";
 import Note from "./Note";
-import type { HTMLAttributes, ReactNode } from "react";
 
 type GutterMode = "sel" | "done" | "none";
 
@@ -26,6 +34,7 @@ export function TxGutter({
   doneDisabled?: boolean;
   onToggleDone?: () => void;
 }) {
+  const ringControls = useAnimationControls();
   if (mode === "none") return null;
   return (
     <div className="tx-gutter">
@@ -40,23 +49,32 @@ export function TxGutter({
           <input type="radio" checked={selected} onChange={() => {}} />
         </label>
       ) : (
-        <label
+        <motion.label
           className="done-box"
           title={doneDisabled ? "已完成（请使用撤销条撤回）" : "标记完成"}
           onClick={(e) => e.stopPropagation()}
+          whileTap={doneDisabled ? undefined : { scale: 0.86 }}
+          transition={CHECK_POP_SPRING}
         >
-          <input
+          <motion.input
             type="checkbox"
             checked={done}
             disabled={doneDisabled}
+            animate={ringControls}
             onChange={(e) => {
               if (doneDisabled) return;
-              // 仅「勾上」时播放音效；取消勾选保持静默。
-              if (e.target.checked) playCheckSound();
+              // 仅「勾上」时播放音效与弹性反馈；取消勾选保持静默。
+              if (e.target.checked) {
+                playCheckSound();
+                void ringControls.start({
+                  scale: [0.82, 1.18, 1],
+                  transition: { duration: 0.24, times: [0, 0.55, 1] },
+                });
+              }
               onToggleDone?.();
             }}
           />
-        </label>
+        </motion.label>
       )}
     </div>
   );
@@ -161,6 +179,8 @@ export interface TxRowProps {
   trailingSlot?: ReactNode;
   // 视图专属操作按钮区（加入 Next / 整理 / 编辑 / 删除 / 子排序 …），原样传入
   actions?: ReactNode;
+  // 拖拽中必须传 false，避免 layout 变换干扰 hitRowUnshifted 坐标还原
+  motionLayout?: "position" | false;
 }
 
 export default function TxRow({
@@ -180,9 +200,18 @@ export default function TxRow({
   leadingSlot,
   trailingSlot,
   actions,
+  motionLayout = "position",
 }: TxRowProps) {
   return (
-    <li className={className} {...rowProps}>
+    <motion.li
+      className={className}
+      layout={motionLayout}
+      initial={ROW_INITIAL}
+      animate={ROW_ANIMATE}
+      exit={ROW_EXIT}
+      transition={ROW_TRANSITION}
+      {...(rowProps as HTMLMotionProps<"li">)}
+    >
       <TxGutter
         mode={gutter}
         selected={selected}
@@ -201,6 +230,6 @@ export default function TxRow({
         setExpandedNoteId={setExpandedNoteId}
       />
       {actions}
-    </li>
+    </motion.li>
   );
 }
