@@ -241,10 +241,10 @@ describe("useTxStore 物理删除、快照撤销、归档与 Project 联动（1.
     expect(useTxStore.getState().history.some((t) => t.id === proj.id)).toBe(true);
   });
 
-  it("仅正向完成递增树动效触发键：任务摇曳、习惯暖日，撤销与跳过不触发", async () => {
+  it("仅正向完成递增树动效触发键：普通任务与习惯均摇曳并脉冲氛围层，撤销与跳过不触发（ADR-0003）", async () => {
     const spy = vi.spyOn(toastMod, "showToast");
     try {
-      // 1. 普通任务完成 → treePulseKey +1；撤销不递增
+      // 1. 普通任务完成 → treePulseKey +1 且 treeAmbientPulseKey +1；撤销不递增
       await useTxStore.getState().createTx({
         title: "普通任务",
         category: "next_action",
@@ -253,13 +253,13 @@ describe("useTxStore 物理删除、快照撤销、归档与 Project 联动（1.
       const normal = useTxStore.getState().active.find((t) => t.title === "普通任务")!;
       await useTxStore.getState().toggleComplete(normal.id);
       expect(useTxStore.getState().treePulseKey).toBe(1);
-      expect(useTxStore.getState().treeAmbientPulseKey).toBe(0);
+      expect(useTxStore.getState().treeAmbientPulseKey).toBe(1);
 
       const normalUndo = spy.mock.calls[spy.mock.calls.length - 1]?.[1]?.onClick;
       expect(normalUndo).toBeTypeOf("function");
       await normalUndo!();
       expect(useTxStore.getState().treePulseKey).toBe(1);
-      expect(useTxStore.getState().treeAmbientPulseKey).toBe(0);
+      expect(useTxStore.getState().treeAmbientPulseKey).toBe(1);
 
       // 2. Project 子任务逐一完成（含最后一项自动完结父项目）→ 每个子任务仅递增 1 次；重复点击已完子任务不递增
       await useTxStore.getState().createTx({
@@ -274,18 +274,22 @@ describe("useTxStore 物理删除、快照撤销、归档与 Project 联动（1.
 
       await useTxStore.getState().toggleComplete(kids[0].id);
       expect(useTxStore.getState().treePulseKey).toBe(2);
+      expect(useTxStore.getState().treeAmbientPulseKey).toBe(2);
       await useTxStore.getState().toggleComplete(kids[0].id);
       expect(useTxStore.getState().treePulseKey).toBe(2);
+      expect(useTxStore.getState().treeAmbientPulseKey).toBe(2);
 
       await useTxStore.getState().toggleComplete(kids[1].id);
       expect(useTxStore.getState().treePulseKey).toBe(3);
+      expect(useTxStore.getState().treeAmbientPulseKey).toBe(3);
 
       const projUndo = spy.mock.calls[spy.mock.calls.length - 1]?.[1]?.onClick;
       expect(projUndo).toBeTypeOf("function");
       await projUndo!();
       expect(useTxStore.getState().treePulseKey).toBe(3);
+      expect(useTxStore.getState().treeAmbientPulseKey).toBe(3);
 
-      // 3. 习惯首次与再次打卡均只递增 treeAmbientPulseKey；跳过与撤销不递增
+      // 3. 习惯首次与再次打卡均递增 treePulseKey 与 treeAmbientPulseKey；跳过与撤销不递增
       await useTxStore.getState().createTx({
         title: "喝水",
         category: "next_action",
@@ -296,21 +300,21 @@ describe("useTxStore 物理删除、快照撤销、归档与 Project 联动（1.
       const habit = useTxStore.getState().active.find((t) => t.title === "喝水")!;
       await useTxStore.getState().skipHabit(habit.id);
       expect(useTxStore.getState().treePulseKey).toBe(3);
-      expect(useTxStore.getState().treeAmbientPulseKey).toBe(0);
+      expect(useTxStore.getState().treeAmbientPulseKey).toBe(3);
 
       await useTxStore.getState().toggleComplete(habit.id);
-      expect(useTxStore.getState().treePulseKey).toBe(3);
-      expect(useTxStore.getState().treeAmbientPulseKey).toBe(1);
+      expect(useTxStore.getState().treePulseKey).toBe(4);
+      expect(useTxStore.getState().treeAmbientPulseKey).toBe(4);
 
       await useTxStore.getState().toggleComplete(habit.id);
-      expect(useTxStore.getState().treePulseKey).toBe(3);
-      expect(useTxStore.getState().treeAmbientPulseKey).toBe(2);
+      expect(useTxStore.getState().treePulseKey).toBe(5);
+      expect(useTxStore.getState().treeAmbientPulseKey).toBe(5);
 
       const habitUndo = spy.mock.calls[spy.mock.calls.length - 1]?.[1]?.onClick;
       expect(habitUndo).toBeTypeOf("function");
       await habitUndo!();
-      expect(useTxStore.getState().treePulseKey).toBe(3);
-      expect(useTxStore.getState().treeAmbientPulseKey).toBe(2);
+      expect(useTxStore.getState().treePulseKey).toBe(5);
+      expect(useTxStore.getState().treeAmbientPulseKey).toBe(5);
     } finally {
       spy.mockRestore();
     }
@@ -379,7 +383,7 @@ describe("toggleHabitDay 近 7 天补勾与取消（1.5.0）", () => {
     expect(useTxStore.getState().history.some((r) => r.parent_id === habit.id)).toBe(false);
   });
 
-  it("补勾今日触发暖日脉冲并推进 next_due_date，取消今日会回退到期日", async () => {
+  it("补勾今日触发摇曳与氛围脉冲并推进 next_due_date，取消今日会回退到期日", async () => {
     await useTxStore.getState().createTx({
       title: "早起",
       category: "next_action",
@@ -390,6 +394,7 @@ describe("toggleHabitDay 近 7 天补勾与取消（1.5.0）", () => {
 
     const added = await useTxStore.getState().toggleHabitDay(habit.id, "2026-12-23");
     expect(added).toBe("added");
+    expect(useTxStore.getState().treePulseKey).toBe(1);
     expect(useTxStore.getState().treeAmbientPulseKey).toBe(1);
     expect(useTxStore.getState().active.find((t) => t.id === habit.id)?.next_due_date).toBe("2026-12-24");
 

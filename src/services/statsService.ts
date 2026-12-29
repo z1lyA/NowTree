@@ -6,6 +6,7 @@
 import type { Transaction } from "../types/transaction";
 import { getSlotBounds, type SlotBounds } from "../utils/slotBounds";
 import { historyTimestampOf, isHabitRecord } from "./historyService";
+import { filterTreeRows } from "./treeService";
 
 const DAY_MS = 86_400_000;
 
@@ -182,8 +183,8 @@ function destinationOf(t: Transaction): keyof DestinationCounts | null {
   }
 }
 
-function periodConversion(rows: Transaction[], from: Date): PeriodConversion {
-  const fromMs = from.getTime();
+function periodConversion(rows: Transaction[], from: Date | null): PeriodConversion {
+  const fromMs = from ? from.getTime() : Number.NEGATIVE_INFINITY;
   const destinations: DestinationCounts = { next: 0, project: 0, waiting: 0, someday: 0 };
   let converted = 0;
   let lagSum = 0;
@@ -226,6 +227,11 @@ export function conversionStats(rows: Transaction[], now: Date = new Date()): Co
   };
 }
 
+/** 1.7.0：统计有史以来全部灵感转化汇总（供 Stats「总览」页使用）。 */
+export function allTimeConversionStats(rows: Transaction[]): PeriodConversion {
+  return periodConversion(rows, null);
+}
+
 // ---------------------------------------------------------------- 清理
 
 export interface StaleItem {
@@ -239,16 +245,20 @@ export interface CleanupStats {
   oldestInbox: StaleItem | null;
   oldestWaiting: StaleItem | null;
   oldestSomeday: StaleItem | null;
+  /** 每类最久未处理的前 4 项（按 created_time 升序），供积压清单卡展示。 */
+  topInbox: StaleItem[];
+  topWaiting: StaleItem[];
+  topSomeday: StaleItem[];
 }
 
-function stalest(rows: Transaction[], now: Date): StaleItem | null {
-  let best: Transaction | null = null;
-  for (const t of rows) {
-    if (!best || t.created_time < best.created_time) best = t;
-  }
-  if (!best) return null;
-  const days = Math.max(0, Math.floor((now.getTime() - new Date(best.created_time).getTime()) / DAY_MS));
-  return { title: best.title, days };
+function stalestList(rows: Transaction[], now: Date, limit = 4): StaleItem[] {
+  return [...rows]
+    .sort((a, b) => (a.created_time < b.created_time ? -1 : a.created_time > b.created_time ? 1 : a.id - b.id))
+    .slice(0, limit)
+    .map((t) => ({
+      title: t.title,
+      days: Math.max(0, Math.floor((now.getTime() - new Date(t.created_time).getTime()) / DAY_MS)),
+    }));
 }
 
 export function cleanupStats(
@@ -257,21 +267,27 @@ export function cleanupStats(
   now: Date = new Date(),
 ): CleanupStats {
   const live = rows.filter((t) => !t.deleted);
+  const topInbox = stalestList(
+    live.filter((t) => t.status === "inbox"),
+    now,
+  );
+  // Waiting / Someday 只看「还没做完」的顶层条目；天数从收集时间算起（updated_time 会被任何编辑刷新，不可信）。
+  const topWaiting = stalestList(
+    live.filter((t) => t.status === "active" && t.category === "waiting" && t.parent_id == null),
+    now,
+  );
+  const topSomeday = stalestList(
+    live.filter((t) => t.status === "active" && t.category === "someday" && t.parent_id == null),
+    now,
+  );
   return {
     completedTotal: completedForHeat(rows, includeHabits).length,
-    oldestInbox: stalest(
-      live.filter((t) => t.status === "inbox"),
-      now,
-    ),
-    // Waiting / Someday 只看「还没做完」的顶层条目；天数从收集时间算起（updated_time 会被任何编辑刷新，不可信）。
-    oldestWaiting: stalest(
-      live.filter((t) => t.status === "active" && t.category === "waiting" && t.parent_id == null),
-      now,
-    ),
-    oldestSomeday: stalest(
-      live.filter((t) => t.status === "active" && t.category === "someday" && t.parent_id == null),
-      now,
-    ),
+    oldestInbox: topInbox[0] ?? null,
+    oldestWaiting: topWaiting[0] ?? null,
+    oldestSomeday: topSomeday[0] ?? null,
+    topInbox,
+    topWaiting,
+    topSomeday,
   };
 }
 
@@ -302,4 +318,72 @@ export function completionSummary(
     if (ms >= monthStart) month++;
   }
   return { today, week, month };
+}
+
+export interface AllTimeCompletionStats {
+  /** 普通事务总数（排除习惯与有未删子任务的父 Project，防父子双计）。 */
+  treeTotal: number;
+  activeDays: number;
+  activeMonths: number;
+  next: number;
+  project: number;
+  completedProjects: number;
+  waiting: number;
+  someday: number;
+  habitCount: number;
+  habitDays: number;
+  /** 受 includeHabits 控制的展示总数（含习惯时 = treeTotal + habitCount）。 */
+  displayTotal: number;
+}
+
+/** 1.7.0：统计有史以来累计完成概况与各分类总数（供 Stats「总览」页使用）。 */
+export function allTimeCompletionStats(
+  rows: Transaction[],
+  includeHabits: boolean,
+): AllTimeCompletionStats {
+  const treeRows = filterTreeRows(rows);
+  const days = new Set<string>();
+  const months = new Set<string>();
+  let next = 0;
+  let project = 0;
+  let waiting = 0;
+  let someday = 0;
+
+  for (const t of treeRows) {
+    const dk = dayKeyOf(historyTimestampOf(t));
+    days.add(dk);
+    months.add(dk.slice(0, 7));
+    if (t.parent_id != null || t.category === "project") project++;
+    else if (t.category === "next_action") next++;
+    else if (t.category === "waiting") waiting++;
+    else if (t.category === "someday") someday++;
+  }
+
+  let completedProjects = 0;
+  let habitCount = 0;
+  const habitDays = new Set<string>();
+  for (const t of rows) {
+    if (t.deleted || t.status !== "completed") continue;
+    if (isHabitRecord(t)) {
+      habitCount++;
+      habitDays.add(dayKeyOf(historyTimestampOf(t)));
+    } else if (t.category === "project") {
+      completedProjects++;
+    }
+  }
+
+  const treeTotal = treeRows.length;
+  return {
+    treeTotal,
+    activeDays: days.size,
+    activeMonths: months.size,
+    next,
+    project,
+    completedProjects,
+    waiting,
+    someday,
+    habitCount,
+    habitDays: habitDays.size,
+    displayTotal: includeHabits ? treeTotal + habitCount : treeTotal,
+  };
 }

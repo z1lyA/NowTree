@@ -2,10 +2,13 @@ import { describe, it, expect } from "vitest";
 import type { Transaction } from "../types/transaction";
 import {
   TREE_CONFIG,
+  ambientSceneOfSlot,
   buildForestMonths,
+  clockSlotOfHour,
   computeTreeGrowth,
   filterTreeRows,
   formatTreeTooltip,
+  hasCompletedInClockSlot,
   hasHabitCompletedOnDay,
   monthCap,
   summarizeMonthTree,
@@ -257,5 +260,94 @@ describe("hasHabitCompletedOnDay 与 tooltip 氛围层提示", () => {
     expect(formatTreeTooltip(s)).toBe("2026-12 · 1 天 · 1 件");
     expect(formatTreeTooltip(s, false)).toBe("2026-12 · 1 天 · 1 件");
     expect(formatTreeTooltip(s, true)).toBe("2026-12 · 1 天 · 1 件 · 今日习惯 ✓");
+  });
+});
+
+describe("hasCompletedInClockSlot 与三时段氛围口径（ADR-0003）", () => {
+  const defaultBounds = { morningStart: 6, noonStart: 13, eveningStart: 18 };
+
+  it("ambientSceneOfSlot 将 evening 与 rest 统一映射到弯月萤火场景", () => {
+    expect(ambientSceneOfSlot("morning")).toBe("morning");
+    expect(ambientSceneOfSlot("noon")).toBe("noon");
+    expect(ambientSceneOfSlot("evening")).toBe("evening");
+    expect(ambientSceneOfSlot("rest")).toBe("evening");
+  });
+
+  it("clockSlotOfHour 严格按左闭右开分界线划段", () => {
+    expect(clockSlotOfHour(0, defaultBounds)).toBe("rest");
+    expect(clockSlotOfHour(5, defaultBounds)).toBe("rest");
+    expect(clockSlotOfHour(6, defaultBounds)).toBe("morning");
+    expect(clockSlotOfHour(12, defaultBounds)).toBe("morning");
+    expect(clockSlotOfHour(13, defaultBounds)).toBe("noon");
+    expect(clockSlotOfHour(17, defaultBounds)).toBe("noon");
+    expect(clockSlotOfHour(18, defaultBounds)).toBe("evening");
+    expect(clockSlotOfHour(23, defaultBounds)).toBe("evening");
+  });
+
+  it("普通事务或习惯均可点亮当前时段；已删除、未完成、其他日期与其他时段不点亮", () => {
+    const morningTask = mk({ completed_time: local(2026, 12, 29, 9, 15) });
+    const noonHabit = mk({ repeat_rule: "daily", completed_time: local(2026, 12, 29, 14, 0) });
+    const deletedEve = mk({ deleted: true, completed_time: local(2026, 12, 29, 19, 30) });
+    const activeEve = mk({ status: "active", completed_time: local(2026, 12, 29, 20, 0) });
+    const yesterdayEve = mk({ completed_time: local(2026, 12, 28, 21, 0) });
+    const rows = [morningTask, noonHabit, deletedEve, activeEve, yesterdayEve];
+
+    expect(hasCompletedInClockSlot([], "2026-12-29", "morning", defaultBounds)).toBe(false);
+    expect(hasCompletedInClockSlot(rows, "2026-12-29", "morning", defaultBounds)).toBe(true);
+    expect(hasCompletedInClockSlot(rows, "2026-12-29", "noon", defaultBounds)).toBe(true);
+    expect(hasCompletedInClockSlot(rows, "2026-12-29", "evening", defaultBounds)).toBe(false);
+    expect(hasCompletedInClockSlot(rows, "2026-12-29", "rest", defaultBounds)).toBe(false);
+    expect(hasCompletedInClockSlot(rows, "2026-12-28", "evening", defaultBounds)).toBe(true);
+  });
+
+  it("跨时段边界（含 05:59→06:00、12:59→13:00、17:59→18:00）与自定义 slotBounds 精确切换", () => {
+    const edgeMorning = mk({ completed_time: local(2026, 12, 29, 12, 59) });
+    const edgeNoon = mk({ completed_time: local(2026, 12, 29, 13, 0) });
+    const edgeRest = mk({ completed_time: local(2026, 12, 29, 5, 59) });
+    const edgeEve = mk({ completed_time: local(2026, 12, 29, 18, 0) });
+
+    expect(hasCompletedInClockSlot([edgeRest], "2026-12-29", "rest", defaultBounds)).toBe(true);
+    expect(hasCompletedInClockSlot([edgeRest], "2026-12-29", "morning", defaultBounds)).toBe(false);
+    expect(hasCompletedInClockSlot([edgeMorning], "2026-12-29", "morning", defaultBounds)).toBe(true);
+    expect(hasCompletedInClockSlot([edgeMorning], "2026-12-29", "noon", defaultBounds)).toBe(false);
+    expect(hasCompletedInClockSlot([edgeNoon], "2026-12-29", "morning", defaultBounds)).toBe(false);
+    expect(hasCompletedInClockSlot([edgeNoon], "2026-12-29", "noon", defaultBounds)).toBe(true);
+    expect(hasCompletedInClockSlot([edgeEve], "2026-12-29", "noon", defaultBounds)).toBe(false);
+    expect(hasCompletedInClockSlot([edgeEve], "2026-12-29", "evening", defaultBounds)).toBe(true);
+
+    // 自定义分界线：将午间起点提前到 12:00，晚间推迟到 20:00
+    const customBounds = { morningStart: 7, noonStart: 12, eveningStart: 20 };
+    expect(hasCompletedInClockSlot([edgeMorning], "2026-12-29", "noon", customBounds)).toBe(true);
+    expect(hasCompletedInClockSlot([edgeMorning], "2026-12-29", "morning", customBounds)).toBe(false);
+    expect(hasCompletedInClockSlot([edgeEve], "2026-12-29", "noon", customBounds)).toBe(true);
+    expect(hasCompletedInClockSlot([edgeEve], "2026-12-29", "evening", customBounds)).toBe(false);
+  });
+
+  it("completed_time 缺失时回退 updated_time / created_time", () => {
+    const fbUpdated = mk({
+      completed_time: null,
+      updated_time: local(2026, 12, 29, 15, 20),
+      created_time: local(2026, 12, 29, 8, 0),
+    });
+    const fbCreated = mk({
+      completed_time: null,
+      updated_time: null,
+      created_time: local(2026, 12, 29, 7, 10),
+    });
+    expect(hasCompletedInClockSlot([fbUpdated], "2026-12-29", "noon", defaultBounds)).toBe(true);
+    expect(hasCompletedInClockSlot([fbUpdated], "2026-12-29", "morning", defaultBounds)).toBe(false);
+    expect(hasCompletedInClockSlot([fbCreated], "2026-12-29", "morning", defaultBounds)).toBe(true);
+  });
+
+  it("formatTreeTooltip 支持时段氛围状态文案（已点亮 / 待点亮）", () => {
+    const s = summarizeMonthTree(
+      [mk({ completed_time: local(2026, 12, 29, 10) })],
+      "2026-12",
+      new Date(2026, 11, 29, 12),
+    );
+    expect(formatTreeTooltip(s, { active: true, slot: "morning" })).toBe("2026-12 · 1 天 · 1 件 · 早间氛围已点亮");
+    expect(formatTreeTooltip(s, { active: false, slot: "noon" })).toBe("2026-12 · 1 天 · 1 件 · 午间待点亮");
+    expect(formatTreeTooltip(s, { active: true, slot: "evening" })).toBe("2026-12 · 1 天 · 1 件 · 晚间氛围已点亮");
+    expect(formatTreeTooltip(s, { active: false, slot: "rest" })).toBe("2026-12 · 1 天 · 1 件 · 休息待点亮");
   });
 });

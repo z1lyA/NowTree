@@ -1,35 +1,46 @@
-// 1.4.0 / 1.7.0：清理卡。纯粹回答「有没有东西在积灰」：最久没处理的 Inbox / Waiting / Someday。
-// 大数字在左，标签与事务标题在右；没有对应数据整行不显示，全部为空时轻文案提示。
+// 1.7.0：积压清单卡（2 列横排：久置 Waiting / 久置 Someday，每列最多 4 项，为下方通栏年度热力腾出全宽）。
 import type { CleanupStats, StaleItem } from "../../services/statsService";
 
-function StaleRow({ label, item }: { label: string; item: StaleItem | null }) {
-  if (!item) return null;
+function BacklogColumn({ label, items }: { label: string; items: StaleItem[] }) {
   return (
-    <div className="stats-row">
-      <div className="stats-big sm">{item.days}<span className="stats-unit">天</span></div>
-      <div className="stats-row-text">
-        <div className="stats-label">{label}</div>
-        <div className="stats-row-title" title={item.title}>
-          {item.title}
-        </div>
+    <div className="stats-cleanup-col">
+      <div className="stats-cleanup-col-head">
+        <span className="stats-label">{label}</span>
+        <span className="stats-cleanup-count num">{items.length > 0 ? `最久 ${items.length} 项` : "清空"}</span>
       </div>
+      {items.length > 0 ? (
+        <ul className="stats-cleanup-list">
+          {items.map((item, idx) => (
+            <li key={`${label}-${idx}-${item.title}`} className="stats-cleanup-item">
+              <span className="stats-cleanup-days num">
+                <strong>{item.days}</strong>
+                <span>天</span>
+              </span>
+              <span className="stats-cleanup-title" title={item.title}>
+                {item.title}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <div className="stats-cleanup-col-empty">暂无积压</div>
+      )}
     </div>
   );
 }
 
 export default function CleanupCard({ stats }: { stats: CleanupStats }) {
-  const hasAny = Boolean(stats.oldestInbox || stats.oldestWaiting || stats.oldestSomeday);
+  const hasAny = stats.topWaiting.length > 0 || stats.topSomeday.length > 0;
   return (
-    <div className="stats-card stats-cleanup">
-      <div className="stats-kicker">清理</div>
+    <div className="stats-card stats-cleanup stats-cleanup-wide">
+      <div className="stats-kicker">积压清单</div>
       {hasAny ? (
-        <>
-          <StaleRow label="最久 Inbox" item={stats.oldestInbox} />
-          <StaleRow label="最久 Waiting" item={stats.oldestWaiting} />
-          <StaleRow label="最久 Someday" item={stats.oldestSomeday} />
-        </>
+        <div className="stats-cleanup-grid stats-cleanup-grid--2">
+          <BacklogColumn label="久置 Waiting" items={stats.topWaiting} />
+          <BacklogColumn label="久置 Someday" items={stats.topSomeday} />
+        </div>
       ) : (
-        <div className="stats-cleanup-empty">暂无积压</div>
+        <div className="stats-cleanup-empty">暂无积压，两列都很清爽</div>
       )}
     </div>
   );

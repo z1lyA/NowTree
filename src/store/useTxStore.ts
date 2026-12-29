@@ -42,7 +42,7 @@ interface TxStore {
   active: Transaction[];
   // 1.1.11：历史记录（所有 status='completed' 且未删除的记录，只读展示）。
   history: Transaction[];
-  // 1.5.0：月度尤加利树微动效触发键（仅正向完成递增；撤销 / 跳过 / 重载均不递增）。
+  // 1.5.0 / 1.7.0：月度尤加利树微动效触发键（ADR-0003：任意正向完成均触发摇曳与氛围轻脉冲；撤销/跳过/重载不递增）。
   treePulseKey: number;
   treeAmbientPulseKey: number;
   loading: boolean;
@@ -295,7 +295,8 @@ export const useTxStore = create<TxStore>((set, get) => ({
       set((s) => ({
         active: s.active.map((x) => (x.id === t.id ? updatedHabit : x)),
         history: nextHistory,
-        // 习惯只驱动暖日氛围层动效，不触发树体摇曳
+        // ADR-0003：习惯打卡同样触发轻量摇曳与氛围脉冲，但树体生长仍由 filterTreeRows 排除习惯
+        treePulseKey: s.treePulseKey + 1,
         treeAmbientPulseKey: s.treeAmbientPulseKey + 1,
       }));
       showToast("已完成", {
@@ -337,8 +338,11 @@ export const useTxStore = create<TxStore>((set, get) => ({
           await get().archiveIds(groupIds);
           for (const gid of groupIds) removeFromFocusList(gid);
           await get().loadHistory();
-          // 仅对这次正向完成的子任务轻摇一次，父项目自动完结不叠加触发
-          set((s) => ({ treePulseKey: s.treePulseKey + 1 }));
+          // 仅对这次正向完成的子任务轻摇并轻脉冲氛围层一次，父项目自动完结不叠加触发
+          set((s) => ({
+            treePulseKey: s.treePulseKey + 1,
+            treeAmbientPulseKey: s.treeAmbientPulseKey + 1,
+          }));
           showToast("项目已完成", {
             label: "撤销",
             onClick: async () => {
@@ -360,7 +364,10 @@ export const useTxStore = create<TxStore>((set, get) => ({
       }
       removeFromFocusList(id);
       await get().loadHistory();
-      set((s) => ({ treePulseKey: s.treePulseKey + 1 }));
+      set((s) => ({
+        treePulseKey: s.treePulseKey + 1,
+        treeAmbientPulseKey: s.treeAmbientPulseKey + 1,
+      }));
       showToast("已完成", {
         label: "撤销",
         onClick: async () => {
@@ -385,7 +392,7 @@ export const useTxStore = create<TxStore>((set, get) => ({
     set((s) => ({ active: s.active.filter((x) => x.id !== id) }));
     removeFromFocusList(id);
     await get().loadHistory();
-    set((s) => ({ treePulseKey: s.treePulseKey + 1 }));
+    set((s) => ({ treePulseKey: s.treePulseKey + 1, treeAmbientPulseKey: s.treeAmbientPulseKey + 1 }));
     showToast("已完成", {
       label: "撤销",
       onClick: async () => {
@@ -511,7 +518,12 @@ export const useTxStore = create<TxStore>((set, get) => ({
       active: updatedHabit
         ? s.active.map((x) => (x.id === habit.id ? updatedHabit : x))
         : s.active,
-      ...(dayKey === todayKey ? { treeAmbientPulseKey: s.treeAmbientPulseKey + 1 } : {}),
+      ...(dayKey === todayKey
+        ? {
+            treePulseKey: s.treePulseKey + 1,
+            treeAmbientPulseKey: s.treeAmbientPulseKey + 1,
+          }
+        : {}),
     }));
     return "added";
   },

@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import type { Transaction } from "../types/transaction";
 import {
+  allTimeCompletionStats,
+  allTimeConversionStats,
   bucketByDay,
   buildHourCells,
   buildMonthGrid,
@@ -197,25 +199,78 @@ describe("conversionStats", () => {
 
 describe("cleanupStats", () => {
   const now = new Date(2026, 11, 16, 12);
-  it("最久 Inbox / Waiting / Someday 按 created_time 取最早；只看未完成顶层条目", () => {
-    const w1 = mk({ title: "等报价", status: "active", category: "waiting", created_time: local(2026, 11, 29, 12) });
-    const w2 = mk({ title: "新等待", status: "active", category: "waiting", created_time: local(2026, 12, 10, 12) });
+  it("最久 Inbox / Waiting / Someday 按 created_time 取最早；只看未完成顶层条目，且 top* 最多返回前 4 项", () => {
+    const w1 = mk({ title: "等1", status: "active", category: "waiting", created_time: local(2026, 11, 29, 12) });
+    const w2 = mk({ title: "等2", status: "active", category: "waiting", created_time: local(2026, 12, 10, 12) });
+    const w3 = mk({ title: "等3", status: "active", category: "waiting", created_time: local(2026, 12, 12, 12) });
+    const w4 = mk({ title: "等4", status: "active", category: "waiting", created_time: local(2026, 12, 13, 12) });
+    const w5 = mk({ title: "等5", status: "active", category: "waiting", created_time: local(2026, 12, 14, 12) });
     const wDone = mk({ title: "已完成的等待", status: "completed", category: "waiting", created_time: local(2026, 1, 1, 12) });
     const s1 = mk({ title: "学水彩", status: "active", category: "someday", created_time: local(2026, 8, 26, 12) });
     const i1 = mk({ title: "想想显示器", status: "inbox", category: null, created_time: local(2026, 12, 11, 12) });
-    const r = cleanupStats([w1, w2, wDone, s1, i1], true, now);
-    expect(r.oldestWaiting).toEqual({ title: "等报价", days: 17 });
+    const r = cleanupStats([w1, w2, w3, w4, w5, wDone, s1, i1], true, now);
+    expect(r.oldestWaiting).toEqual({ title: "等1", days: 17 });
+    expect(r.topWaiting).toEqual([
+      { title: "等1", days: 17 },
+      { title: "等2", days: 6 },
+      { title: "等3", days: 4 },
+      { title: "等4", days: 3 },
+    ]);
     expect(r.oldestSomeday?.title).toBe("学水彩");
+    expect(r.topSomeday).toHaveLength(1);
     expect(r.oldestInbox).toEqual({ title: "想想显示器", days: 5 });
+    expect(r.topInbox).toEqual([{ title: "想想显示器", days: 5 }]);
   });
 
-  it("没有对应数据时返回 null；已完成总数跟随习惯开关", () => {
+  it("没有对应数据时返回 null / 空数组；已完成总数跟随习惯开关", () => {
     const habit = mk({ repeat_rule: "daily", completed_time: local(2026, 12, 1, 9) });
     const norm = mk({ completed_time: local(2026, 12, 1, 10) });
     const r = cleanupStats([habit, norm], false, now);
     expect(r.completedTotal).toBe(1);
     expect(r.oldestWaiting).toBeNull();
+    expect(r.topWaiting).toEqual([]);
     expect(cleanupStats([habit, norm], true, now).completedTotal).toBe(2);
+  });
+});
+
+describe("allTimeCompletionStats 与 allTimeConversionStats", () => {
+  it("累计完成概况防父子双计并按习惯开关计算 displayTotal；累计转化汇总全部历史", () => {
+    const pParent = mk({ id: 500, category: "project", completed_time: local(2026, 11, 5, 10) });
+    const pChild = mk({
+      id: 501,
+      parent_id: 500,
+      category: "next_action",
+      created_time: local(2026, 10, 1, 10),
+      converted_at: local(2026, 10, 2, 10),
+      completed_time: local(2026, 11, 4, 10),
+    });
+    const next1 = mk({
+      category: "next_action",
+      created_time: local(2026, 12, 1, 10),
+      converted_at: local(2026, 12, 3, 10),
+      completed_time: local(2026, 12, 4, 10),
+    });
+    const inbox1 = mk({ status: "inbox", category: null, created_time: local(2026, 12, 5, 10) });
+    const habit1 = mk({ repeat_rule: "daily", completed_time: local(2026, 12, 4, 7) });
+    const rows = [pParent, pChild, next1, inbox1, habit1];
+
+    const noHabit = allTimeCompletionStats(rows, false);
+    expect(noHabit.treeTotal).toBe(2);
+    expect(noHabit.displayTotal).toBe(2);
+    expect(noHabit.project).toBe(1);
+    expect(noHabit.completedProjects).toBe(1);
+    expect(noHabit.next).toBe(1);
+    expect(noHabit.habitCount).toBe(1);
+    expect(noHabit.activeMonths).toBe(2);
+
+    const withHabit = allTimeCompletionStats(rows, true);
+    expect(withHabit.displayTotal).toBe(3);
+
+    const conv = allTimeConversionStats(rows);
+    expect(conv.converted).toBe(2);
+    expect(conv.avgDays).toBeCloseTo(1.5, 6);
+    expect(conv.rate).toBeCloseTo(2 / 3, 6);
+    expect(conv.destinations).toEqual({ next: 1, project: 1, waiting: 0, someday: 0 });
   });
 });
 

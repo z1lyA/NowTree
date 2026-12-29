@@ -1,7 +1,9 @@
-// 1.5.0：月度尤加利树纯业务逻辑层。
-// 全部为无副作用纯函数，复用 historyService / statsService 的本地日期口径，
-// 供侧栏当月树与后续 Stats「林子」共享，保证数据完全一致。
+// 1.5.0 / 1.7.0：月度尤加利树纯业务逻辑层。
+// 全部为无副作用纯函数，复用 historyService / statsService / slotBounds 的本地日期与时段口径，
+// 供侧栏当月树与 Stats「林子」共享，保证数据完全一致（严守 ADR-0002 生长口径与 ADR-0003 氛围口径）。
 import type { Transaction } from "../types/transaction";
+import type { ClockSlot } from "../utils/clock";
+import { getSlotBounds, type SlotBounds } from "../utils/slotBounds";
 import { historyTimestampOf, isHabitRecord } from "./historyService";
 import { dayKeyOf } from "./statsService";
 
@@ -175,7 +177,57 @@ export function buildForestMonths(
     }));
 }
 
-/** 判定指定本地日期（YYYY-MM-DD）是否存在至少 1 条未删除的已完成习惯记录。 */
+export type TreeAmbientScene = "morning" | "noon" | "evening";
+
+export interface TreeAmbientState {
+  active: boolean;
+  slot: ClockSlot;
+}
+
+const AMBIENT_SLOT_LABEL: Record<ClockSlot, string> = {
+  morning: "早间",
+  noon: "午间",
+  evening: "晚间",
+  rest: "休息",
+};
+
+/** 将四时段钟点映射到三类克制氛围场景（rest 与 evening 共用弯月萤火）。 */
+export function ambientSceneOfSlot(slot: ClockSlot): TreeAmbientScene {
+  if (slot === "morning") return "morning";
+  if (slot === "noon") return "noon";
+  return "evening";
+}
+
+/** 按指定分界线将本地小时（0–23）归类到 ClockSlot。 */
+export function clockSlotOfHour(hour: number, bounds: SlotBounds = getSlotBounds()): ClockSlot {
+  if (hour < bounds.morningStart) return "rest";
+  if (hour < bounds.noonStart) return "morning";
+  if (hour < bounds.eveningStart) return "noon";
+  return "evening";
+}
+
+/**
+ * 判定指定本地日期（YYYY-MM-DD）且处于指定时钟时段（按 slotBounds 分界线）内，
+ * 是否存在至少 1 条未删除的已完成记录（普通事务或习惯均可，严守 ADR-0003）。
+ * 树体生长口径仍由 filterTreeRows 独立控制，不受本函数影响。
+ */
+export function hasCompletedInClockSlot(
+  rows: Transaction[],
+  dayKey: string,
+  slot: ClockSlot,
+  bounds: SlotBounds = getSlotBounds(),
+): boolean {
+  return rows.some((t) => {
+    if (t.deleted || t.status !== "completed") return false;
+    const ts = historyTimestampOf(t);
+    if (dayKeyOf(ts) !== dayKey) return false;
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return false;
+    return clockSlotOfHour(d.getHours(), bounds) === slot;
+  });
+}
+
+/** 判定指定本地日期（YYYY-MM-DD）是否存在至少 1 条未删除的已完成习惯记录（保留兼容）。 */
 export function hasHabitCompletedOnDay(rows: Transaction[], dayKey: string): boolean {
   return rows.some(
     (t) =>
@@ -186,11 +238,20 @@ export function hasHabitCompletedOnDay(rows: Transaction[], dayKey: string): boo
   );
 }
 
-/** 侧栏与林子共用的原生 tooltip 文本；今日有习惯打卡时末尾补 `· 今日习惯 ✓`。 */
+/**
+ * 侧栏与林子共用的原生 tooltip / aria-label 文本：
+ * - 传入 TreeAmbientState 时反映当前时段氛围点亮状态（ADR-0003）；
+ * - 传入布尔值时保留旧版「今日习惯 ✓」兼容行为；
+ * - 往月林子传 false，仅展示月份、活跃天数与件数。
+ */
 export function formatTreeTooltip(
   summary: MonthlyTreeSummary,
-  hasHabitToday = false,
+  ambient: boolean | TreeAmbientState = false,
 ): string {
   const base = `${summary.monthKey} · ${summary.activeDays} 天 · ${summary.doneCount} 件`;
-  return hasHabitToday ? `${base} · 今日习惯 ✓` : base;
+  if (typeof ambient === "boolean") {
+    return ambient ? `${base} · 今日习惯 ✓` : base;
+  }
+  const label = AMBIENT_SLOT_LABEL[ambient.slot];
+  return ambient.active ? `${base} · ${label}氛围已点亮` : `${base} · ${label}待点亮`;
 }

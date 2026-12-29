@@ -1,32 +1,51 @@
-// 1.4.0 / 1.7.0：完成概况卡（32px 本月完成大数字 + 今日/本周 + 累计已完成）。
-// 树口径指标（活跃天数 / 距满叶）归位到「林子」卡片，避免口径混放。
-import type { CompletionSummary } from "../../services/statsService";
+// 1.7.0：累计完成概况卡（供 Stats「总览」页使用；展示有史以来总数与各分类汇总，不再显示今日/本周）。
+import type { AllTimeCompletionStats } from "../../services/statsService";
+import { CATEGORY_COLORS } from "./MonthCharts";
 
 export interface SummaryCardProps {
-  stats: CompletionSummary;
-  completedTotal: number;
+  stats: AllTimeCompletionStats;
+  includeHabits: boolean;
 }
 
-export default function SummaryCard({ stats, completedTotal }: SummaryCardProps) {
+export default function SummaryCard({ stats, includeHabits }: SummaryCardProps) {
   return (
-    <div className="stats-card stats-summary">
-      <div className="stats-kicker">完成概况</div>
-      <div className="stats-hero-row">
-        <span className="stats-big stats-hero-num">{stats.month}</span>
-        <span className="stats-unit">条</span>
-        <span className="stats-label stats-hero-sub">本月</span>
-      </div>
-      <div className="stats-summary-meta num">
-        <span>今日 <strong>{stats.today}</strong></span>
-        <span className="stats-dot">·</span>
-        <span>本周 <strong>{stats.week}</strong></span>
-      </div>
-      <div className="stats-summary-foot num">
-        <span className="stats-label">累计已完成</span>
-        <span className="stats-total-wrap">
-          <strong className="stats-summary-total">{completedTotal}</strong>
-          <span className="stats-unit">条</span>
+    <div className="stats-card stats-alltime-summary">
+      <div className="td-kicker">
+        <span>累计完成概况</span>
+        <span className="td-kicker-sub num">
+          {stats.activeMonths} 个月 · 活跃 {stats.activeDays} 天
         </span>
+      </div>
+      <div className="stats-alltime-hero">
+        <span className="stats-big stats-hero-num num">{stats.displayTotal}</span>
+        <span className="stats-unit">条累计</span>
+        {includeHabits && stats.habitCount > 0 && (
+          <span className="stats-alltime-sub num">含习惯 {stats.habitCount}</span>
+        )}
+      </div>
+      <div className="stats-alltime-cats num">
+        <span className="td-cat-item">
+          <i className="td-dot" style={{ background: CATEGORY_COLORS.next }} />
+          <span>Next <strong>{stats.next}</strong></span>
+        </span>
+        <span className="td-cat-item">
+          <i className="td-dot" style={{ background: CATEGORY_COLORS.project }} />
+          <span>
+            Project <strong>{stats.project}</strong>
+            {stats.completedProjects > 0 ? ` (含${stats.completedProjects})` : ""}
+          </span>
+        </span>
+        <span className="td-cat-item">
+          <i className="td-dot" style={{ background: CATEGORY_COLORS.waiting }} />
+          <span>Waiting <strong>{stats.waiting}</strong></span>
+        </span>
+        <span className="td-cat-item">
+          <i className="td-dot" style={{ background: CATEGORY_COLORS.someday }} />
+          <span>Someday <strong>{stats.someday}</strong></span>
+        </span>
+        {!includeHabits && stats.habitCount > 0 && (
+          <span className="stats-alltime-habit">习惯打卡 {stats.habitCount} 次（独立）</span>
+        )}
       </div>
     </div>
   );

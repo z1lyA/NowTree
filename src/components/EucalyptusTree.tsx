@@ -1,362 +1,821 @@
-// 1.5.0：精修样式 A · 尤加利枝叶（Botanical Eucalyptus）纯剪影 SVG 组件。
-// 语义分层：ambient / trunk / branches / leaves / bloom，便于后续直接替换美术路径而不动业务层。
-// 几何约定：
-//   - viewBox="0 0 160 120"，地平锚点 (80, 104)，无硬直线地平线，用柔椭圆根影承托；
-//   - 所有叶片均带短叶柄与极细叶脉，严格挂载在当前已长出的茎顶或分枝节点上，绝不浮空；
-//   - doneCount > fullI 时进入「丰盈叠生」：持续抽出外围细嫩副枝，并在根影旁落下最多 5 颗金果；
-//   - 全部颜色走 src/styles/index.css 主题 CSS 变量，深浅两套主题均清晰耐看。
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { TREE_CONFIG, type TreeGrowth } from "../services/treeService";
+// 1.7.0：博物志精绘尤加利树（Botanical Plate · Eucalyptus cinerea）SVG 组件。
+// 视觉基准：Materials/ui-exploration/05-树方案-swarm探索/dir1-botanical.html
+// 核心约定：
+//   - viewBox="0 0 176 132"（精确 4:3），不对称柔弧树干 + 根爪入影 + 3 级错落拱弧分枝；
+//   - 银圆/微卵尤加利叶严格满足 u <= branch.localT（数学防浮空），4 层遮挡夹住枝干与花苞；
+//   - height >= 0.65 显现萼托 + 辐射蜡金细蕊伞状花苞；doneCount > fullI 抽出嫩梢与最多 5 件落果/落叶；
+//   - 克制三时段氛围（无大光晕 / 无朝霞带 / 无光束）：
+//       morning        → 左上小巧晨日 + 栖息于上层叶尖的浅天蓝圆点晨露
+//       noon           → 右上小巧暖金日 + 轻薄水平雾云微飘
+//       evening / rest → 右上掩码弯月 + 暖金萤火缓慢呼吸飘动
+//   - 全部颜色走 src/styles/index.css 主题变量（深/浅仅由 data-theme 驱动）；
+//   - 预留可选 species 接口（1.7.0 仅落地 eucalyptus）；
+//   - 动效统一走 framer-motion，尊重根部 <MotionConfig reducedMotion="user"> 与 useReducedMotion()。
+import { useId, useLayoutEffect, useMemo, useRef } from "react";
+import { AnimatePresence, motion, useAnimationControls, useReducedMotion } from "framer-motion";
+import {
+  TREE_CONFIG,
+  ambientSceneOfSlot,
+  type TreeAmbientScene,
+  type TreeGrowth,
+} from "../services/treeService";
+import type { ClockSlot } from "../utils/clock";
+
+export type TreeSpeciesId = "eucalyptus";
+
+interface LeafToneSpec {
+  lo: string;
+  hi: string;
+  edge: string;
+  vein: string;
+}
+
+type ShadeKey = 0 | 1 | 2 | 3 | "silver" | "olive" | "flush" | "flushTip";
+
+/** 可扩展树种外观定义（1.7.0 仅内置 eucalyptus；后续可按月注册不同色阶与冠形）。 */
+export interface TreeSpeciesSpec {
+  id: TreeSpeciesId;
+  bark: string;
+  barkDark: string;
+  barkLight: string;
+  barkGrain: string;
+  barkHiStroke: string;
+  petiole: string;
+  calyx: string;
+  bloom: string;
+  bloomHi: string;
+  fallenHi: string;
+  leaves: Record<ShadeKey, LeafToneSpec>;
+  /** 预留冠形缩放系数（默认 1 / 1）。 */
+  canopyScaleX?: number;
+  canopyScaleY?: number;
+}
+
+export const DEFAULT_EUCALYPTUS_SPECIES: TreeSpeciesSpec = {
+  id: "eucalyptus",
+  bark: "var(--tree-bark)",
+  barkDark: "var(--tree-bark-dark)",
+  barkLight: "var(--tree-bark-light)",
+  barkGrain: "var(--tree-bark-grain)",
+  barkHiStroke: "var(--tree-bark-hi-stroke)",
+  petiole: "var(--tree-petiole)",
+  calyx: "var(--tree-calyx)",
+  bloom: "var(--tree-bloom)",
+  bloomHi: "var(--tree-bloom-hi)",
+  fallenHi: "var(--tree-fallen-hi)",
+  leaves: {
+    0: {
+      lo: "var(--tree-leaf-0-lo)",
+      hi: "var(--tree-leaf-0-hi)",
+      edge: "var(--tree-leaf-0-edge)",
+      vein: "var(--tree-leaf-0-vein)",
+    },
+    1: {
+      lo: "var(--tree-leaf-1-lo)",
+      hi: "var(--tree-leaf-1-hi)",
+      edge: "var(--tree-leaf-1-edge)",
+      vein: "var(--tree-leaf-1-vein)",
+    },
+    2: {
+      lo: "var(--tree-leaf-2-lo)",
+      hi: "var(--tree-leaf-2-hi)",
+      edge: "var(--tree-leaf-2-edge)",
+      vein: "var(--tree-leaf-2-vein)",
+    },
+    3: {
+      lo: "var(--tree-leaf-3-lo)",
+      hi: "var(--tree-leaf-3-hi)",
+      edge: "var(--tree-leaf-3-edge)",
+      vein: "var(--tree-leaf-3-vein)",
+    },
+    silver: {
+      lo: "var(--tree-silver-lo)",
+      hi: "var(--tree-silver-hi)",
+      edge: "var(--tree-silver-edge)",
+      vein: "var(--tree-silver-vein)",
+    },
+    olive: {
+      lo: "var(--tree-olive-lo)",
+      hi: "var(--tree-olive-hi)",
+      edge: "var(--tree-olive-edge)",
+      vein: "var(--tree-olive-vein)",
+    },
+    flush: {
+      lo: "var(--tree-flush-lo)",
+      hi: "var(--tree-flush-hi)",
+      edge: "var(--tree-flush-edge)",
+      vein: "var(--tree-flush-vein)",
+    },
+    flushTip: {
+      lo: "var(--tree-flushtip-lo)",
+      hi: "var(--tree-flushtip-hi)",
+      edge: "var(--tree-flushtip-edge)",
+      vein: "var(--tree-flushtip-vein)",
+    },
+  },
+  canopyScaleX: 1,
+  canopyScaleY: 1,
+};
+
+const SPECIES_REGISTRY: Record<TreeSpeciesId, TreeSpeciesSpec> = {
+  eucalyptus: DEFAULT_EUCALYPTUS_SPECIES,
+};
+
+function resolveSpecies(species?: TreeSpeciesId | TreeSpeciesSpec): TreeSpeciesSpec {
+  if (!species) return DEFAULT_EUCALYPTUS_SPECIES;
+  return typeof species === "string" ? SPECIES_REGISTRY[species] : species;
+}
 
 export interface EucalyptusTreeProps {
   growth: TreeGrowth;
-  /** 当月有效完成件数（用于驱动超过 fullI 后的丰盈叠生层）。 */
+  /** 当月有效完成件数（用于驱动超过 fullI 后的丰盈嫩梢与落果/落叶）。 */
   doneCount: number;
   width?: number;
   height?: number;
   /** 可调满叶件数基准，默认取 TREE_CONFIG.fullI（100）。 */
   fullI?: number;
-  /** 是否点亮右上角极简暖日氛围层（仅当月且今日完成至少 1 次习惯时传 true；往月林子不传）。 */
-  showAmbientSun?: boolean;
-  /** 一次性任务完成触发键（递增时触发约 460ms 轻微弹性摇曳，满叶后仍反馈）。 */
+  /** 当前时钟时段（morning / noon / evening / rest）；仅在 showAmbient=true 时呈现对应克制氛围。 */
+  ambientSlot?: ClockSlot;
+  /** 是否点亮氛围层（仅当月且今日当前时段内有 >= 1 条已完成记录时传 true；往月林子传 false）。 */
+  showAmbient?: boolean;
+  /** 完成任意事务（普通事务或习惯）时递增，触发树体轻量弹簧摇曳（避免初始挂载与撤销误播）。 */
   pulseKey?: number;
-  /** 习惯打卡触发键（递增时：暖日首次出现淡入 300ms，已点亮时轻脉冲）。 */
+  /** 氛围层再次点亮脉冲触发键（保持点亮态递增时触发轻柔呼吸脉冲）。 */
   ambientPulseKey?: number;
+  /** 预留树种接口（默认博物志精绘尤加利）。 */
+  species?: TreeSpeciesId | TreeSpeciesSpec;
   ariaLabel?: string;
   className?: string;
 }
 
-type Pt = readonly [number, number];
-
-interface Curve {
-  pts: Pt[];
+type Cubic = readonly [number, number, number, number, number, number, number, number];
+interface Pt {
+  x: number;
+  y: number;
 }
 
 interface BranchSpec {
-  id: number;
-  /** 挂载在主干中心线的归一化位置 u（0 根部 → 1 茎顶） */
-  u: number;
-  /** 达到该树高比例后开始抽长 */
-  startH: number;
-  /** 相对主干锚点的终向偏移 */
+  id: string;
+  parent: string;
+  level: 1 | 2;
+  attach: number;
+  span: number;
   dx: number;
   dy: number;
-  /** 控制点微弯系数（决定优雅的拱起弧度） */
-  c1x: number;
-  c1y: number;
-  c2x: number;
-  c2y: number;
-  /** 起始半宽相对主干基准半宽的比例 */
-  widthRatio: number;
+  ax: number;
+  ay: number;
+  w0: number;
+  w1: number;
+  flushOnly?: boolean;
 }
 
-interface ComputedBranch {
-  spec: BranchSpec;
-  curve: Curve;
-  progress: number;
-  baseHW: number;
+interface BranchNode {
+  id: string;
+  level: 0 | 1 | 2;
+  flushOnly: boolean;
+  fullCurve: Cubic;
+  nowCurve: Cubic;
+  localT: number;
+  w0: number;
+  w1: number;
+  flare: number;
+  grow: number;
 }
 
-interface LeafSlot {
-  host: "stem" | number;
+interface LeafItem {
+  key: string;
+  branchId: string;
   u: number;
-  /** 相对宿主切线方向的侧向偏角（度），正/负决定左右舒展 */
-  sideAngle: number;
-  /** 短叶柄长度 */
+  angleDeg: number;
   petiole: number;
-  /** 叶片尺寸（rx 宽半径, ry 长半径） */
-  rx: number;
-  ry: number;
-  /** 三阶尤加利灰绿分层：0 深背叶 / 1 主灰绿 / 2 前银绿 */
-  tone: 0 | 1 | 2;
-  /** 是否在枝条极早期也可挂载在茎顶/主干（保证 Day 1 嫩芽清晰） */
-  alwaysStem?: boolean;
+  len: number;
+  widthRatio: number;
+  curve: number;
+  layer: 0 | 1 | 2 | 3;
+  shadeKey: ShadeKey;
+  order: number;
+  vein: boolean;
+  reveal: number;
 }
 
 interface RenderedLeaf {
   key: string;
   ax: number;
   ay: number;
-  cx: number;
-  cy: number;
+  petEndX: number;
+  petEndY: number;
+  bladeD: string;
+  veinD: string | null;
+  subVeinD: string | null;
+  shadeKey: ShadeKey;
+  layer: 0 | 1 | 2 | 3;
+  tip: Pt;
+}
+
+interface RenderedStamen {
+  key: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  hi: boolean;
+}
+
+interface RenderedBud {
+  key: string;
+  ax: number;
+  ay: number;
   bx: number;
   by: number;
-  tipX: number;
-  tipY: number;
-  rx: number;
-  ry: number;
-  deg: number;
-  tone: 0 | 1 | 2;
-  isTender?: boolean;
+  calyxX: number;
+  calyxY: number;
+  calyxRx: number;
+  calyxRy: number;
+  rCap: number;
+  stamens: RenderedStamen[];
 }
 
-interface BloomCluster {
-  key: string;
-  x: number;
-  y: number;
-  berries: { dx: number; dy: number; r: number }[];
-}
+const BASE_X = 87;
+const BASE_Y = 114.6;
+const TRUNK_FULL: Cubic = [87, 114.6, 80, 88, 95, 58, 86.5, 29];
 
-interface SecondaryTwig {
-  key: string;
-  d: string;
-  leaves: RenderedLeaf[];
-}
+const SHADE_KEYS: readonly ShadeKey[] = [0, 1, 2, 3, "silver", "olive", "flush", "flushTip"];
 
-const CX = 80;
-const GROUND_Y = 104;
-
-// 右上角极简暖日剪影（实心圆盘 + 8 条短放射线，无模糊光晕；位于缩放组外避免随树冠摇曳）
-const SUN_CX = 136;
-const SUN_CY = 22;
-const SUN_DISC_R = 6.2;
-const SUN_RAY_IN = 8.4;
-const SUN_RAY_OUT = 11.6;
-const SUN_RAYS = Array.from({ length: 8 }, (_, i) => {
-  const rad = (i * Math.PI) / 4;
-  return {
-    x1: Math.cos(rad) * SUN_RAY_IN,
-    y1: Math.sin(rad) * SUN_RAY_IN,
-    x2: Math.cos(rad) * SUN_RAY_OUT,
-    y2: Math.sin(rad) * SUN_RAY_OUT,
-  };
-});
-
-// 8 根不对称有机尤加利主枝（恢复首版修长匀称比例，由外层整体等比例放大）
-const BRANCH_SPECS: readonly BranchSpec[] = [
-  { id: 0, u: 0.34, startH: 0.20, dx: -27, dy: -15, c1x: 0.38, c1y: -0.05, c2x: 0.78, c2y: 0.42, widthRatio: 0.46 },
-  { id: 1, u: 0.41, startH: 0.24, dx: 26, dy: -17, c1x: 0.35, c1y: -0.08, c2x: 0.76, c2y: 0.46, widthRatio: 0.44 },
-  { id: 2, u: 0.52, startH: 0.34, dx: -32, dy: -22, c1x: 0.32, c1y: 0.04, c2x: 0.74, c2y: 0.52, widthRatio: 0.40 },
-  { id: 3, u: 0.58, startH: 0.38, dx: 30, dy: -24, c1x: 0.30, c1y: 0.02, c2x: 0.72, c2y: 0.56, widthRatio: 0.38 },
-  { id: 4, u: 0.70, startH: 0.48, dx: -22, dy: -22, c1x: 0.28, c1y: 0.14, c2x: 0.70, c2y: 0.62, widthRatio: 0.34 },
-  { id: 5, u: 0.75, startH: 0.52, dx: 21, dy: -21, c1x: 0.28, c1y: 0.16, c2x: 0.68, c2y: 0.64, widthRatio: 0.32 },
-  { id: 6, u: 0.85, startH: 0.60, dx: -13, dy: -15, c1x: 0.26, c1y: 0.26, c2x: 0.68, c2y: 0.72, widthRatio: 0.26 },
-  { id: 7, u: 0.88, startH: 0.62, dx: 12, dy: -14, c1x: 0.26, c1y: 0.28, c2x: 0.68, c2y: 0.74, widthRatio: 0.25 },
+const PRIMARY_BRANCHES: readonly BranchSpec[] = [
+  { id: "L1", parent: "T", level: 1, attach: 0.42, span: 0.28, dx: -38, dy: -16, ax: -10, ay: 4, w0: 3.1, w1: 0.74 },
+  { id: "R1", parent: "T", level: 1, attach: 0.48, span: 0.28, dx: 39, dy: -20, ax: 9, ay: 4, w0: 2.9, w1: 0.70 },
+  { id: "L2", parent: "T", level: 1, attach: 0.59, span: 0.22, dx: -28, dy: -24, ax: -8, ay: 0, w0: 2.25, w1: 0.62 },
+  { id: "R2", parent: "T", level: 1, attach: 0.66, span: 0.20, dx: 28, dy: -21, ax: 7, ay: -1, w0: 2.0, w1: 0.58 },
+  { id: "L3", parent: "T", level: 1, attach: 0.76, span: 0.16, dx: -17, dy: -15, ax: -4, ay: -2, w0: 1.5, w1: 0.50 },
+  { id: "R3", parent: "T", level: 1, attach: 0.83, span: 0.13, dx: 15, dy: -12, ax: 3, ay: -2, w0: 1.35, w1: 0.48 },
 ];
 
-// 花果簇挂载点（绑定在活跃主枝的分叉/末梢，bloom > 0 起按序显现）
-const BLOOM_ANCHORS: readonly { branchId: number; u: number; berries: { dx: number; dy: number; r: number }[] }[] = [
-  { branchId: 2, u: 0.72, berries: [{ dx: -2.4, dy: -2.2, r: 2.0 }, { dx: 1.6, dy: -1.4, r: 1.7 }, { dx: -0.2, dy: 1.5, r: 1.5 }] },
-  { branchId: 3, u: 0.68, berries: [{ dx: 2.3, dy: -2.0, r: 2.0 }, { dx: -1.5, dy: -1.5, r: 1.6 }] },
-  { branchId: 4, u: 0.84, berries: [{ dx: -2.1, dy: -2.4, r: 1.9 }, { dx: 1.4, dy: -1.8, r: 1.6 }, { dx: 0.2, dy: 1.3, r: 1.4 }] },
-  { branchId: 5, u: 0.82, berries: [{ dx: 2.0, dy: -2.3, r: 1.9 }, { dx: -1.2, dy: -1.2, r: 1.5 }] },
-  { branchId: 6, u: 0.88, berries: [{ dx: -1.6, dy: -2.0, r: 1.8 }, { dx: 1.5, dy: -1.4, r: 1.5 }] },
-  { branchId: 7, u: 0.90, berries: [{ dx: 1.7, dy: -2.2, r: 1.8 }, { dx: -1.3, dy: -1.1, r: 1.6 }, { dx: 0.5, dy: 1.4, r: 1.4 }] },
+const SECONDARY_BRANCHES: readonly BranchSpec[] = [
+  { id: "L1a", parent: "L1", level: 2, attach: 0.40, span: 0.42, dx: -13, dy: -17, ax: -3, ay: -2, w0: 1.3, w1: 0.44 },
+  { id: "L1b", parent: "L1", level: 2, attach: 0.68, span: 0.30, dx: -12, dy: 4, ax: -3, ay: 3, w0: 1.05, w1: 0.38 },
+  { id: "R1a", parent: "R1", level: 2, attach: 0.44, span: 0.42, dx: 15, dy: -18, ax: 4, ay: -2, w0: 1.3, w1: 0.44 },
+  { id: "R1b", parent: "R1", level: 2, attach: 0.69, span: 0.29, dx: 12, dy: 5, ax: 4, ay: 3, w0: 1.05, w1: 0.38 },
+  { id: "L2a", parent: "L2", level: 2, attach: 0.50, span: 0.40, dx: -11, dy: -12, ax: -2, ay: -2, w0: 1.0, w1: 0.40 },
+  { id: "R2a", parent: "R2", level: 2, attach: 0.52, span: 0.38, dx: 12, dy: -11, ax: 2, ay: -2, w0: 1.0, w1: 0.40 },
+  { id: "L3a", parent: "L3", level: 2, attach: 0.52, span: 0.36, dx: -4, dy: -11, ax: -2, ay: -1, w0: 0.88, w1: 0.36 },
 ];
 
-// 超过满叶件数后，落在软根影周围的最多 5 颗极简金果
-const FALLEN_BERRIES: readonly { x: number; y: number; r: number }[] = [
-  { x: 67.5, y: 105.6, r: 1.9 },
-  { x: 92.8, y: 105.1, r: 1.8 },
-  { x: 73.2, y: 106.8, r: 1.6 },
-  { x: 98.4, y: 106.4, r: 1.7 },
-  { x: 60.8, y: 106.7, r: 1.6 },
+const FLUSH_BRANCHES: readonly BranchSpec[] = [
+  { id: "FL1", parent: "L1", level: 2, attach: 0.87, span: 0.13, dx: -10, dy: -11, ax: -2, ay: -1, w0: 0.72, w1: 0.30, flushOnly: true },
+  { id: "FR1", parent: "R1", level: 2, attach: 0.88, span: 0.12, dx: 11, dy: -11, ax: 2, ay: -1, w0: 0.72, w1: 0.30, flushOnly: true },
+  { id: "FL2", parent: "L2", level: 2, attach: 0.86, span: 0.14, dx: -8, dy: -10, ax: -1, ay: -1, w0: 0.70, w1: 0.28, flushOnly: true },
+  { id: "FT", parent: "T", level: 2, attach: 0.94, span: 0.06, dx: 4, dy: -10, ax: -2, ay: -1, w0: 0.74, w1: 0.28, flushOnly: true },
 ];
 
-const clamp = (v: number, min = 0, max = 1) => Math.max(min, Math.min(max, v));
-const smooth = (t: number) => {
-  const x = clamp(t);
-  return x * x * (3 - 2 * x);
+const SPROUT_LEAVES: readonly [number, number, number, number, number, number, 0 | 1 | 2 | 3, ShadeKey, number][] = [
+  [0.21, -50, 2.0, 12.6, 0.68, -0.06, 2, 2, 0.005],
+  [0.23, 52, 2.0, 12.2, 0.66, 0.06, 3, 3, 0.010],
+  [0.30, -34, 1.8, 10.6, 0.64, -0.04, 1, "silver", 0.025],
+  [0.32, 36, 1.8, 10.4, 0.62, 0.05, 2, 2, 0.035],
+  [0.36, -6, 1.4, 9.8, 0.58, -0.04, 3, 3, 0.045],
+];
+
+const SPRAYS: readonly {
+  id: string;
+  u0: number;
+  u1: number;
+  pairs: number;
+  len: number;
+  wr: number;
+  o0: number;
+  oSpan: number;
+  sh: 0 | 1 | 2;
+}[] = [
+  { id: "L1", u0: 0.22, u1: 0.99, pairs: 6, len: 11.4, wr: 0.62, o0: 0.12, oSpan: 0.58, sh: 1 },
+  { id: "R1", u0: 0.22, u1: 0.99, pairs: 6, len: 11.6, wr: 0.62, o0: 0.13, oSpan: 0.60, sh: 1 },
+  { id: "L2", u0: 0.20, u1: 0.99, pairs: 5, len: 10.8, wr: 0.60, o0: 0.22, oSpan: 0.56, sh: 1 },
+  { id: "R2", u0: 0.20, u1: 0.99, pairs: 5, len: 10.6, wr: 0.60, o0: 0.26, oSpan: 0.56, sh: 2 },
+  { id: "L3", u0: 0.24, u1: 0.99, pairs: 4, len: 10.0, wr: 0.58, o0: 0.42, oSpan: 0.48, sh: 2 },
+  { id: "R3", u0: 0.24, u1: 0.99, pairs: 4, len: 9.8, wr: 0.58, o0: 0.48, oSpan: 0.44, sh: 2 },
+  { id: "L1a", u0: 0.26, u1: 0.99, pairs: 3, len: 10.2, wr: 0.58, o0: 0.54, oSpan: 0.36, sh: 2 },
+  { id: "L1b", u0: 0.28, u1: 0.99, pairs: 3, len: 9.6, wr: 0.60, o0: 0.64, oSpan: 0.32, sh: 0 },
+  { id: "R1a", u0: 0.26, u1: 0.99, pairs: 3, len: 10.2, wr: 0.58, o0: 0.56, oSpan: 0.36, sh: 2 },
+  { id: "R1b", u0: 0.28, u1: 0.99, pairs: 3, len: 9.6, wr: 0.60, o0: 0.66, oSpan: 0.30, sh: 0 },
+  { id: "L2a", u0: 0.28, u1: 0.99, pairs: 3, len: 9.4, wr: 0.56, o0: 0.70, oSpan: 0.26, sh: 2 },
+  { id: "R2a", u0: 0.28, u1: 0.99, pairs: 3, len: 9.4, wr: 0.56, o0: 0.72, oSpan: 0.25, sh: 2 },
+  { id: "L3a", u0: 0.32, u1: 0.99, pairs: 2, len: 8.8, wr: 0.56, o0: 0.78, oSpan: 0.20, sh: 2 },
+  { id: "T", u0: 0.60, u1: 0.99, pairs: 3, len: 10.2, wr: 0.60, o0: 0.24, oSpan: 0.52, sh: 2 },
+];
+
+const FLUSH_LEAVES: readonly [string, number, number, number, number, number, number, 3, ShadeKey, number][] = [
+  ["FL1", 0.35, -48, 1.4, 8.6, 0.56, -0.05, 3, "flush", 1],
+  ["FL1", 0.68, 44, 1.3, 8.2, 0.54, 0.05, 3, "flush", 3],
+  ["FL1", 0.98, -4, 1.2, 9.0, 0.52, -0.04, 3, "flushTip", 6],
+  ["FR1", 0.36, 48, 1.4, 8.6, 0.56, 0.05, 3, "flush", 2],
+  ["FR1", 0.70, -44, 1.3, 8.2, 0.54, -0.05, 3, "flush", 4],
+  ["FR1", 0.98, 6, 1.2, 9.0, 0.52, 0.04, 3, "flushTip", 7],
+  ["FL2", 0.40, -42, 1.3, 8.2, 0.54, -0.05, 3, "flush", 5],
+  ["FL2", 0.75, 42, 1.2, 7.8, 0.52, 0.04, 3, "flush", 8],
+  ["FL2", 0.98, -6, 1.2, 8.6, 0.50, -0.04, 3, "flushTip", 10],
+  ["FT", 0.34, -44, 1.3, 8.0, 0.54, -0.04, 3, "flush", 4],
+  ["FT", 0.66, 42, 1.3, 8.2, 0.52, 0.05, 3, "flush", 8],
+  ["FT", 0.98, 2, 1.2, 8.8, 0.50, -0.03, 3, "flushTip", 12],
+];
+
+const BLOOM_CLUSTERS: readonly { branch: string; u: number; side: number; thresh: number; count: number }[] = [
+  { branch: "L1", u: 0.72, side: 1, thresh: 0.65, count: 3 },
+  { branch: "R1", u: 0.76, side: -1, thresh: 0.68, count: 3 },
+  { branch: "L2", u: 0.78, side: 1, thresh: 0.73, count: 2 },
+  { branch: "R2", u: 0.74, side: -1, thresh: 0.77, count: 2 },
+  { branch: "L3", u: 0.70, side: 1, thresh: 0.83, count: 2 },
+  { branch: "R3", u: 0.72, side: -1, thresh: 0.86, count: 2 },
+  { branch: "L1a", u: 0.68, side: 1, thresh: 0.90, count: 2 },
+  { branch: "R1a", u: 0.66, side: -1, thresh: 0.93, count: 2 },
+];
+
+const FALLEN_ITEMS: readonly { x: number; y: number; r: number; type: "cap" | "leaf"; overflowAt: number; rot: number }[] = [
+  { x: 63, y: 115.6, r: 2.0, type: "cap", overflowAt: 2, rot: -18 },
+  { x: 108, y: 115.5, r: 2.1, type: "cap", overflowAt: 5, rot: 22 },
+  { x: 72, y: 116.8, r: 4.4, type: "leaf", overflowAt: 8, rot: -10 },
+  { x: 99, y: 116.7, r: 1.9, type: "cap", overflowAt: 11, rot: 14 },
+  { x: 54, y: 116.4, r: 4.1, type: "leaf", overflowAt: 15, rot: 158 },
+];
+
+const FIREFLIES: readonly { x: number; y: number; r: number; oScale: number; haloScale: number; dur: number; delay: number }[] = [
+  { x: 39, y: 56, r: 1.0, oScale: 1.0, haloScale: 1.0, dur: 3.6, delay: 0 },
+  { x: 134, y: 50, r: 0.9, oScale: 0.92, haloScale: 0.92, dur: 4.3, delay: 1.1 },
+  { x: 125, y: 84, r: 0.76, oScale: 0.72, haloScale: 0.7, dur: 3.2, delay: 1.9 },
+];
+
+const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+const smoothstep = (e0: number, e1: number, x: number) => {
+  const t = clamp((x - e0) / (e1 - e0), 0, 1);
+  return t * t * (3 - 2 * t);
 };
-const fmt = (n: number) => n.toFixed(1);
+const fmt = (n: number) => n.toFixed(2);
+const hash = (n: number) => {
+  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+  return x - Math.floor(x);
+};
 
-function sampleCubic(p0: Pt, p1: Pt, p2: Pt, p3: Pt, steps = 12): Curve {
-  const pts: Pt[] = [];
+function bezPt(c: Cubic, t: number): Pt {
+  const u = 1 - t;
+  const u2 = u * u;
+  const u3 = u2 * u;
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return {
+    x: u3 * c[0] + 3 * u2 * t * c[2] + 3 * u * t2 * c[4] + t3 * c[6],
+    y: u3 * c[1] + 3 * u2 * t * c[3] + 3 * u * t2 * c[5] + t3 * c[7],
+  };
+}
+
+function bezTan(c: Cubic, t: number): Pt {
+  const u = 1 - t;
+  const dx = 3 * u * u * (c[2] - c[0]) + 6 * u * t * (c[4] - c[2]) + 3 * t * t * (c[6] - c[4]);
+  const dy = 3 * u * u * (c[3] - c[1]) + 6 * u * t * (c[5] - c[3]) + 3 * t * t * (c[7] - c[5]);
+  const len = Math.hypot(dx, dy) || 1;
+  return { x: dx / len, y: dy / len };
+}
+
+function bezSub(c: Cubic, tMax: number): Cubic {
+  const t = clamp(tMax, 0, 1);
+  const p0 = [c[0], c[1]];
+  const p1 = [c[2], c[3]];
+  const p2 = [c[4], c[5]];
+  const p3 = [c[6], c[7]];
+  const q0 = [lerp(p0[0], p1[0], t), lerp(p0[1], p1[1], t)];
+  const q1 = [lerp(p1[0], p2[0], t), lerp(p1[1], p2[1], t)];
+  const q2 = [lerp(p2[0], p3[0], t), lerp(p2[1], p3[1], t)];
+  const r0 = [lerp(q0[0], q1[0], t), lerp(q0[1], q1[1], t)];
+  const r1 = [lerp(q1[0], q2[0], t), lerp(q1[1], q2[1], t)];
+  const s0 = [lerp(r0[0], r1[0], t), lerp(r0[1], r1[1], t)];
+  return [p0[0], p0[1], q0[0], q0[1], r0[0], r0[1], s0[0], s0[1]];
+}
+
+function taperedPath(c: Cubic, w0: number, w1: number, steps = 14, flare = 0): string {
+  const left: [number, number][] = [];
+  const right: [number, number][] = [];
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
-    const mt = 1 - t;
-    const x = mt ** 3 * p0[0] + 3 * mt * mt * t * p1[0] + 3 * mt * t * t * p2[0] + t ** 3 * p3[0];
-    const y = mt ** 3 * p0[1] + 3 * mt * mt * t * p1[1] + 3 * mt * t * t * p2[1] + t ** 3 * p3[1];
-    pts.push([x, y]);
+    const p = bezPt(c, t);
+    const tan = bezTan(c, t);
+    const nx = -tan.y;
+    const ny = tan.x;
+    let hw = lerp(w0, w1, Math.pow(t, 0.8)) * 0.5;
+    if (flare && t < 0.22) {
+      hw += flare * Math.pow(1 - t / 0.22, 2.2);
+    }
+    left.push([p.x + nx * hw, p.y + ny * hw]);
+    right.push([p.x - nx * hw, p.y - ny * hw]);
   }
-  return { pts };
+  const baseP = bezPt(c, 0);
+  const tip = bezPt(c, 1);
+  const tTan = bezTan(c, 1);
+  const rTip = Math.max(0.28, w1 * 0.52);
+  let d = `M ${fmt(left[0][0])} ${fmt(left[0][1])}`;
+  for (let j = 1; j < left.length; j++) d += ` L ${fmt(left[j][0])} ${fmt(left[j][1])}`;
+  d += ` Q ${fmt(tip.x + tTan.x * rTip * 1.15)} ${fmt(tip.y + tTan.y * rTip * 1.15)} ${fmt(right[right.length - 1][0])} ${fmt(right[right.length - 1][1])}`;
+  for (let k = right.length - 2; k >= 0; k--) d += ` L ${fmt(right[k][0])} ${fmt(right[k][1])}`;
+  d += ` Q ${fmt(baseP.x)} ${fmt(baseP.y + 1.45)} ${fmt(left[0][0])} ${fmt(left[0][1])} Z`;
+  return d;
 }
 
-function pointAt(curve: Curve, u: number): { x: number; y: number; tx: number; ty: number } {
-  const { pts } = curve;
-  const clamped = clamp(u);
-  const scaled = clamped * (pts.length - 1);
-  const idx = Math.min(Math.floor(scaled), pts.length - 2);
-  const f = scaled - idx;
-  const [x0, y0] = pts[idx];
-  const [x1, y1] = pts[idx + 1];
-  const dx = x1 - x0;
-  const dy = y1 - y0;
-  const len = Math.hypot(dx, dy) || 1;
+function edgeShadePath(c: Cubic, w0: number, w1: number, side: number, ratio: number, steps = 10): string {
+  const outer: [number, number][] = [];
+  const inner: [number, number][] = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const p = bezPt(c, t);
+    const tan = bezTan(c, t);
+    const nx = -tan.y * side;
+    const ny = tan.x * side;
+    const hw = lerp(w0, w1, Math.pow(t, 0.8)) * 0.5;
+    outer.push([p.x + nx * hw, p.y + ny * hw]);
+    inner.push([p.x + nx * hw * (1 - ratio), p.y + ny * hw * (1 - ratio)]);
+  }
+  let d = `M ${fmt(outer[0][0])} ${fmt(outer[0][1])}`;
+  for (let j = 1; j < outer.length; j++) d += ` L ${fmt(outer[j][0])} ${fmt(outer[j][1])}`;
+  for (let k = inner.length - 1; k >= 0; k--) d += ` L ${fmt(inner[k][0])} ${fmt(inner[k][1])}`;
+  return `${d} Z`;
+}
+
+function makeArcCurve(start: Pt, dx: number, dy: number, archX: number, archY: number): Cubic {
+  return [
+    start.x,
+    start.y,
+    start.x + dx * 0.34 + archX,
+    start.y + dy * 0.24 + archY,
+    start.x + dx * 0.72 + archX * 0.28,
+    start.y + dy * 0.74 - archY * 0.22,
+    start.x + dx,
+    start.y + dy,
+  ];
+}
+
+function buildSkeleton(h: number, overflow: number, sx: number, sy: number) {
+  const heightFactor = 0.29 + 0.71 * Math.pow(clamp(h, 0, 1), 0.88);
+  const trunkNow = bezSub(TRUNK_FULL, heightFactor);
+  const trunkBaseW = lerp(2.0, 7.2, Math.pow(clamp(h, 0, 1), 0.72));
+  const trunkTipW = lerp(0.36, 0.58, h);
+  const trunkFlare = smoothstep(0.24, 0.9, h) * 2.2;
+
+  const branches: Record<string, BranchNode> = {};
+  const branchList: BranchNode[] = [];
+
+  const trunkObj: BranchNode = {
+    id: "T",
+    level: 0,
+    flushOnly: false,
+    fullCurve: TRUNK_FULL,
+    nowCurve: trunkNow,
+    localT: heightFactor,
+    w0: trunkBaseW,
+    w1: trunkTipW,
+    flare: trunkFlare,
+    grow: 1,
+  };
+  branches.T = trunkObj;
+  branchList.push(trunkObj);
+
+  const addBranch = (spec: BranchSpec) => {
+    const parent = branches[spec.parent];
+    if (!parent || parent.localT <= spec.attach + 0.005) return;
+    let grow = smoothstep(spec.attach, spec.attach + spec.span, parent.localT);
+    if (grow <= 0.02) return;
+    if (spec.flushOnly) {
+      grow *= smoothstep(0, 15, overflow);
+      if (grow <= 0.02) return;
+    }
+    const anchor = bezPt(parent.fullCurve, spec.attach);
+    const fullCurve = makeArcCurve(anchor, spec.dx * sx, spec.dy * sy, spec.ax * sx, spec.ay * sy);
+    const curLen = 0.16 + 0.84 * grow;
+    const node: BranchNode = {
+      id: spec.id,
+      level: spec.level,
+      flushOnly: !!spec.flushOnly,
+      fullCurve,
+      nowCurve: bezSub(fullCurve, curLen),
+      localT: curLen,
+      w0: spec.w0 * (0.58 + 0.42 * grow),
+      w1: spec.w1,
+      flare: 0,
+      grow,
+    };
+    branches[spec.id] = node;
+    branchList.push(node);
+  };
+
+  PRIMARY_BRANCHES.forEach(addBranch);
+  SECONDARY_BRANCHES.forEach(addBranch);
+  FLUSH_BRANCHES.forEach(addBranch);
+
+  // 动态顶芽新梢（h ∈ [0.26, 0.90) 之间柔缓抽高一节，避免中期树冠中央凹陷成 Y 形叉角）
+  const leaderFade =
+    h >= 0.26 && h < 0.9
+      ? h > 0.76
+        ? lerp(1.0, 0.0, smoothstep(0.76, 0.9, h))
+        : smoothstep(0.26, 0.36, h)
+      : 0;
+  if (leaderFade > 0.08) {
+    const lStart = trunkObj.localT - 0.015;
+    const lEnd = Math.min(0.995, trunkObj.localT + lerp(0.08, 0.13, smoothstep(0.32, 0.58, h)) * leaderFade);
+    if (lEnd > lStart + 0.02) {
+      const sp0 = bezPt(TRUNK_FULL, lStart);
+      const sp1 = bezPt(TRUNK_FULL, lerp(lStart, lEnd, 0.35));
+      const sp2 = bezPt(TRUNK_FULL, lerp(lStart, lEnd, 0.72));
+      const sp3 = bezPt(TRUNK_FULL, lEnd);
+      const leaderCurve: Cubic = [sp0.x, sp0.y, sp1.x, sp1.y, sp2.x, sp2.y, sp3.x, sp3.y];
+      const leadNode: BranchNode = {
+        id: "LEAD",
+        level: 2,
+        flushOnly: true,
+        fullCurve: leaderCurve,
+        nowCurve: leaderCurve,
+        localT: 1.0,
+        w0: lerp(1.15, 1.55, h) * leaderFade,
+        w1: 0.36,
+        flare: 0,
+        grow: leaderFade,
+      };
+      branches.LEAD = leadNode;
+      branchList.push(leadNode);
+    }
+  }
+
+  return { branches, branchList };
+}
+
+function generateLeaves(
+  branches: Record<string, BranchNode>,
+  h: number,
+  leafFrac: number,
+  overflow: number,
+): LeafItem[] {
+  const items: LeafItem[] = [];
+
+  const pushLeaf = (
+    key: string,
+    branchId: string,
+    u: number,
+    angleDeg: number,
+    petiole: number,
+    len: number,
+    widthRatio: number,
+    curve: number,
+    layer: 0 | 1 | 2 | 3,
+    shadeKey: ShadeKey,
+    order: number,
+    vein: boolean,
+  ) => {
+    const b = branches[branchId];
+    if (!b || u > b.localT + 0.002) return;
+    if (order > leafFrac + 0.006 && !(overflow > 0 && order >= 1.0)) return;
+    items.push({
+      key,
+      branchId,
+      u: Math.min(u, b.localT - 0.002),
+      angleDeg,
+      petiole,
+      len,
+      widthRatio,
+      curve,
+      layer,
+      shadeKey,
+      order,
+      vein,
+      reveal: order >= 1.0 ? 1 : smoothstep(order - 0.03, order + 0.09, leafFrac),
+    });
+  };
+
+  // 1) 主干嫩芽先驱叶（月初极低树高也舒展饱满；成树时柔和让位）
+  const shrink = h > 0.36 ? lerp(1.0, 0.0, smoothstep(0.36, 0.58, h)) : 1.0;
+  if (shrink > 0.08 && branches.T) {
+    SPROUT_LEAVES.forEach(([u, ang, pet, len, wr, curve, layer, shadeKey, order], i) => {
+      if (u > branches.T.localT + 0.002) return;
+      items.push({
+        key: `sp-${i}`,
+        branchId: "T",
+        u: Math.min(u, branches.T.localT - 0.002),
+        angleDeg: ang,
+        petiole: pet * shrink,
+        len: len * shrink,
+        widthRatio: wr,
+        curve,
+        layer,
+        shadeKey,
+        order,
+        vein: true,
+        reveal: smoothstep(order - 0.02, order + 0.06, leafFrac) * shrink,
+      });
+    });
+  }
+
+  // 2) 各枝条对生银圆/微卵叶簇
+  SPRAYS.forEach((sp, si) => {
+    if (!branches[sp.id]) return;
+    for (let p = 0; p < sp.pairs; p++) {
+      const frac = sp.pairs === 1 ? 0.65 : p / (sp.pairs - 1);
+      const u = lerp(sp.u0, sp.u1, frac);
+      const seedBase = (si + 1) * 31 + p * 7;
+
+      const sides = [-1, 1];
+      for (let k = 0; k < 2; k++) {
+        const side = sides[k];
+        const r1 = hash(seedBase + k * 13);
+        const r2 = hash(seedBase + k * 29);
+        const r3 = hash(seedBase + k * 41);
+        const uLeaf = clamp(u + (k === 1 ? 0.032 : 0) + (r1 - 0.5) * 0.04, 0.14, 0.99);
+        const ang = side * lerp(58, 30, frac) + (r2 - 0.5) * 18;
+        const len = sp.len * lerp(0.92, 1.06, Math.sin(frac * Math.PI * 0.85)) * (0.9 + r3 * 0.22);
+        const wr = sp.wr * (0.92 + r1 * 0.16);
+        const pet = lerp(1.9, 1.3, frac);
+        const curve = side * (0.04 + r2 * 0.07);
+        const order = clamp(sp.o0 + frac * sp.oSpan * 0.72 + (k === 1 ? 0.08 : 0) + (r3 - 0.5) * 0.07, 0.08, 0.99);
+
+        let layer: 0 | 1 | 2 | 3 = p % 2 === 0 && k === 0 ? 1 : frac > 0.55 || k === 1 ? 3 : 2;
+        if (sp.sh === 0 && k === 0) layer = 0;
+
+        let shadeKey: ShadeKey;
+        if (layer === 0) shadeKey = 0;
+        else if (layer === 1) shadeKey = r1 < 0.22 ? "olive" : r1 < 0.48 ? "silver" : 1;
+        else if (layer === 2) shadeKey = r2 < 0.2 ? "silver" : 2;
+        else shadeKey = r3 < 0.3 ? 2 : 3;
+
+        pushLeaf(`${sp.id}-${p}-${k}`, sp.id, uLeaf, ang, pet, len, wr, curve, layer, shadeKey, order, layer >= 2 && len > 8.6);
+      }
+
+      if (sp.id !== "T" && p > 0 && p < sp.pairs - 1 && hash(seedBase + 99) > 0.28) {
+        const bgOrder = clamp(sp.o0 + frac * sp.oSpan * 0.85 + 0.12, 0.18, 0.98);
+        const bgSide = p % 2 === 0 ? -1 : 1;
+        pushLeaf(
+          `${sp.id}-${p}-bg`,
+          sp.id,
+          u,
+          bgSide * 22,
+          1.3,
+          sp.len * 1.12,
+          0.68,
+          bgSide * 0.04,
+          0,
+          hash(seedBase + 77) > 0.5 ? 0 : 1,
+          bgOrder,
+          false,
+        );
+      }
+    }
+
+    const tipOrder = clamp(sp.o0 + sp.oSpan * 0.42, 0.12, 0.96);
+    const tipShift = (hash(si * 17 + 3) - 0.5) * 14;
+    pushLeaf(`${sp.id}-tip`, sp.id, 0.99, tipShift, 1.35, sp.len * 0.98, sp.wr * 0.92, tipShift * 0.005, 3, 3, tipOrder, true);
+  });
+
+  // 3) 动态顶芽新梢叶片
+  const bLead = branches.LEAD;
+  if (bLead && h >= 0.26 && h < 0.9) {
+    const budScale = bLead.grow;
+    const apexLeaves: readonly { u: number; ang: number; pet: number; len: number; wr: number; curve: number; layer: 1 | 2 | 3; sh: ShadeKey }[] = [
+      { u: 0.28, ang: -50, pet: 1.5, len: 9.6, wr: 0.6, curve: -0.05, layer: 1, sh: 1 },
+      { u: 0.38, ang: 48, pet: 1.5, len: 9.4, wr: 0.58, curve: 0.05, layer: 2, sh: 2 },
+      { u: 0.62, ang: -40, pet: 1.4, len: 9.2, wr: 0.56, curve: -0.05, layer: 2, sh: 2 },
+      { u: 0.72, ang: 38, pet: 1.4, len: 9.0, wr: 0.54, curve: 0.05, layer: 3, sh: 3 },
+      { u: 0.97, ang: -4, pet: 1.3, len: 9.8, wr: 0.52, curve: -0.04, layer: 3, sh: 3 },
+    ];
+    apexLeaves.forEach((al, ai) => {
+      items.push({
+        key: `lead-${ai}`,
+        branchId: "LEAD",
+        u: al.u,
+        angleDeg: al.ang,
+        petiole: al.pet * lerp(0.7, 1.0, budScale),
+        len: al.len * lerp(0.72, 1.0, budScale),
+        widthRatio: al.wr,
+        curve: al.curve,
+        layer: al.layer,
+        shadeKey: al.sh,
+        order: 0.02,
+        vein: true,
+        reveal: budScale,
+      });
+    });
+  }
+
+  // 4) 超满叶丰盈嫩梢新叶（overflow > 0）
+  if (overflow > 0) {
+    FLUSH_LEAVES.forEach(([bid, u, ang, pet, len, wr, curve, layer, shadeKey, overflowAt], fi) => {
+      if (overflow < overflowAt - 1) return;
+      const bF = branches[bid];
+      if (!bF || u > bF.localT + 0.002) return;
+      items.push({
+        key: `fl-${fi}`,
+        branchId: bid,
+        u: Math.min(u, bF.localT - 0.002),
+        angleDeg: ang,
+        petiole: pet,
+        len,
+        widthRatio: wr,
+        curve,
+        layer,
+        shadeKey,
+        order: 1.01,
+        vein: true,
+        reveal: smoothstep(overflowAt - 2, overflowAt + 3, overflow),
+      });
+    });
+  }
+
+  return items;
+}
+
+function computeLeafGeometry(
+  item: LeafItem,
+  anchor: Pt,
+  angleRad: number,
+  scale: number,
+): RenderedLeaf {
+  const s = clamp(scale, 0.18, 1.15);
+  const pLen = item.petiole * s;
+  const bLen = item.len * s;
+  const bWid = bLen * item.widthRatio;
+  const dx = Math.cos(angleRad);
+  const dy = Math.sin(angleRad);
+  const nx = -dy;
+  const ny = dx;
+
+  const bx = anchor.x + dx * pLen;
+  const by = anchor.y + dy * pLen;
+  const bow = bLen * item.curve;
+  const tx = bx + dx * bLen + nx * bow;
+  const ty = by + dy * bLen + ny * bow;
+  const mx = bx + dx * (bLen * 0.44) + nx * (bow * 0.5);
+  const my = by + dy * (bLen * 0.44) + ny * (bow * 0.5);
+  const hw = bWid * 0.5;
+
+  const c1x = bx + dx * (bLen * 0.14) + nx * (hw * 1.16 + bow * 0.1);
+  const c1y = by + dy * (bLen * 0.14) + ny * (hw * 1.16 + bow * 0.1);
+  const c2x = bx + dx * (bLen * 0.62) + nx * (hw * 1.0 + bow * 0.58);
+  const c2y = by + dy * (bLen * 0.62) + ny * (hw * 1.0 + bow * 0.58);
+  const c3x = bx + dx * (bLen * 0.62) - nx * (hw * 0.98 - bow * 0.58);
+  const c3y = by + dy * (bLen * 0.62) - ny * (hw * 0.98 - bow * 0.58);
+  const c4x = bx + dx * (bLen * 0.14) - nx * (hw * 1.12 - bow * 0.1);
+  const c4y = by + dy * (bLen * 0.14) - ny * (hw * 1.12 - bow * 0.1);
+
+  const bladeD =
+    `M ${fmt(bx)} ${fmt(by)}` +
+    ` C ${fmt(c1x)} ${fmt(c1y)}, ${fmt(c2x)} ${fmt(c2y)}, ${fmt(tx)} ${fmt(ty)}` +
+    ` C ${fmt(c3x)} ${fmt(c3y)}, ${fmt(c4x)} ${fmt(c4y)}, ${fmt(bx)} ${fmt(by)} Z`;
+
+  let veinD: string | null = null;
+  let subVeinD: string | null = null;
+  if (item.vein && bLen > 5.0) {
+    const tipX = bx + dx * (bLen * 0.8) + nx * (bow * 0.72);
+    const tipY = by + dy * (bLen * 0.8) + ny * (bow * 0.72);
+    veinD = `M ${fmt(bx)} ${fmt(by)} Q ${fmt(mx)} ${fmt(my)} ${fmt(tipX)} ${fmt(tipY)}`;
+    if (bLen > 7.4) {
+      const v1x = bx + dx * (bLen * 0.34) + nx * (bow * 0.28);
+      const v1y = by + dy * (bLen * 0.34) + ny * (bow * 0.28);
+      const v2x = bx + dx * (bLen * 0.56) + nx * (bow * 0.52);
+      const v2y = by + dy * (bLen * 0.56) + ny * (bow * 0.52);
+      subVeinD =
+        `M ${fmt(v1x)} ${fmt(v1y)} L ${fmt(v1x + dx * bLen * 0.14 + nx * hw * 0.52)} ${fmt(v1y + dy * bLen * 0.14 + ny * hw * 0.52)}` +
+        ` M ${fmt(v1x)} ${fmt(v1y)} L ${fmt(v1x + dx * bLen * 0.14 - nx * hw * 0.5)} ${fmt(v1y + dy * bLen * 0.14 - ny * hw * 0.5)}` +
+        ` M ${fmt(v2x)} ${fmt(v2y)} L ${fmt(v2x + dx * bLen * 0.12 + nx * hw * 0.42)} ${fmt(v2y + dy * bLen * 0.12 + ny * hw * 0.42)}` +
+        ` M ${fmt(v2x)} ${fmt(v2y)} L ${fmt(v2x + dx * bLen * 0.12 - nx * hw * 0.4)} ${fmt(v2y + dy * bLen * 0.12 - ny * hw * 0.4)}`;
+    }
+  }
+
   return {
-    x: x0 + dx * f,
-    y: y0 + dy * f,
-    tx: dx / len,
-    ty: dy / len,
+    key: item.key,
+    ax: anchor.x,
+    ay: anchor.y,
+    petEndX: bx + dx * 0.6,
+    petEndY: by + dy * 0.6,
+    bladeD,
+    veinD,
+    subVeinD,
+    shadeKey: item.shadeKey,
+    layer: item.layer,
+    tip: { x: tx, y: ty },
   };
 }
 
-/** 中心线 + 半宽序列 → 闭合锥形剪影路径。 */
-function ribbonPath(curve: Curve, hws: number[]): string {
-  const { pts } = curve;
-  const left: Pt[] = [];
-  const right: Pt[] = [];
-  for (let i = 0; i < pts.length; i++) {
-    const [x, y] = pts[i];
-    let dx: number;
-    let dy: number;
-    if (i === 0) {
-      dx = pts[1][0] - x;
-      dy = pts[1][1] - y;
-    } else if (i === pts.length - 1) {
-      dx = x - pts[i - 1][0];
-      dy = y - pts[i - 1][1];
-    } else {
-      dx = pts[i + 1][0] - pts[i - 1][0];
-      dy = pts[i + 1][1] - pts[i - 1][1];
-    }
-    const len = Math.hypot(dx, dy) || 1;
-    const nx = -dy / len;
-    const ny = dx / len;
-    const w = hws[i];
-    left.push([x + nx * w, y + ny * w]);
-    right.push([x - nx * w, y - ny * w]);
-  }
-  const poly = [...left, ...right.reverse()];
-  return `M${poly.map(([x, y]) => `${fmt(x)},${fmt(y)}`).join(" L")} Z`;
-}
-
-function buildLeafSlots(): LeafSlot[] {
-  // 前 8 片严格挂载在主干/茎顶，保证月初第 1 天就算只完成 1–8 件也绝不浮空、轮廓柔美
-  const slots: LeafSlot[] = [
-    { host: "stem", u: 0.99, sideAngle: -32, petiole: 2.2, rx: 4.1, ry: 5.1, tone: 1, alwaysStem: true },
-    { host: "stem", u: 0.97, sideAngle: 35, petiole: 2.2, rx: 3.9, ry: 4.9, tone: 2, alwaysStem: true },
-    { host: "stem", u: 0.90, sideAngle: -58, petiole: 2.8, rx: 4.6, ry: 5.5, tone: 0, alwaysStem: true },
-    { host: "stem", u: 0.86, sideAngle: 56, petiole: 2.6, rx: 4.4, ry: 5.2, tone: 1, alwaysStem: true },
-    { host: "stem", u: 0.77, sideAngle: -64, petiole: 3.0, rx: 4.8, ry: 5.6, tone: 2, alwaysStem: true },
-    { host: "stem", u: 0.72, sideAngle: 62, petiole: 2.9, rx: 4.7, ry: 5.5, tone: 0, alwaysStem: true },
-    { host: "stem", u: 0.61, sideAngle: -68, petiole: 3.0, rx: 4.5, ry: 5.2, tone: 1, alwaysStem: true },
-    { host: "stem", u: 0.56, sideAngle: 68, petiole: 2.8, rx: 4.4, ry: 5.1, tone: 2, alwaysStem: true },
+function buildBarkGrain(trunk: BranchNode): { d: string; hi: boolean }[] {
+  const c = trunk.nowCurve;
+  const offsets = [-0.26, 0.05, 0.28];
+  const ranges: readonly [number, number][] = [
+    [0.06, 0.42],
+    [0.15, 0.62],
+    [0.09, 0.36],
   ];
-
-  // 在 8 根主枝上按「由外到内错落交织」排布 52 片圆卵尤加利叶（总计 60 片基础叶）
-  // 这样无论叶密度处于 20%、50% 还是 97%，新叶都自然分散在整棵树冠上，不会挤成一团
-  const branchProfiles: readonly { u: number; side: number; petiole: number; rx: number; ry: number }[] = [
-    { u: 0.96, side: -18, petiole: 2.4, rx: 4.8, ry: 5.8 },
-    { u: 0.84, side: 46, petiole: 2.8, rx: 5.1, ry: 6.1 },
-    { u: 0.68, side: -52, petiole: 3.1, rx: 5.4, ry: 6.4 },
-    { u: 0.52, side: 56, petiole: 3.0, rx: 5.2, ry: 6.1 },
-    { u: 0.36, side: -48, petiole: 2.8, rx: 4.9, ry: 5.8 },
-    { u: 0.92, side: 38, petiole: 2.6, rx: 4.6, ry: 5.5 },
-    { u: 0.74, side: 58, petiole: 3.0, rx: 4.7, ry: 5.6 },
-  ];
-
-  let seq = 0;
-  for (let p = 0; p < branchProfiles.length; p++) {
-    const prof = branchProfiles[p];
-    for (let b = 0; b < BRANCH_SPECS.length; b++) {
-      if (slots.length >= 60) break;
-      const isLeft = BRANCH_SPECS[b].dx < 0;
-      const sideSign = isLeft ? 1 : -1;
-      // 略微错开左右与前后叶序，打造轻盈有机层次
-      const tone = ((seq + b) % 3) as 0 | 1 | 2;
-      const jitter = ((seq * 17) % 11) - 5;
-      const sizeScale = b >= 6 ? 0.82 : b >= 4 ? 0.92 : 1.0;
-      slots.push({
-        host: b,
-        u: clamp(prof.u - (b % 2) * 0.04, 0.24, 0.98),
-        sideAngle: prof.side * sideSign + jitter,
-        petiole: prof.petiole * sizeScale,
-        rx: prof.rx * sizeScale,
-        ry: prof.ry * sizeScale,
-        tone,
-      });
-      seq++;
+  return offsets.map((off, i) => {
+    let d = "";
+    for (let s = 0; s <= 7; s++) {
+      const t = lerp(ranges[i][0], ranges[i][1], s / 7);
+      const p = bezPt(c, t);
+      const tan = bezTan(c, t);
+      const nx = -tan.y;
+      const ny = tan.x;
+      const hw = lerp(trunk.w0, trunk.w1, Math.pow(t, 0.8)) * 0.5;
+      d += `${s === 0 ? "M " : " L "}${fmt(p.x + nx * hw * off)} ${fmt(p.y + ny * hw * off)}`;
     }
-  }
-  return slots;
-}
-
-const LEAF_SLOTS = buildLeafSlots();
-
-function makeLeafGeometry(
-  hostCurve: Curve,
-  u: number,
-  sideAngle: number,
-  petiole: number,
-  rx: number,
-  ry: number,
-  tone: 0 | 1 | 2,
-  key: string,
-  scale = 1,
-  isTender = false,
-): RenderedLeaf {
-  const { x: ax, y: ay, tx, ty } = pointAt(hostCurve, u);
-  const baseRad = Math.atan2(ty, tx);
-  const rad = baseRad + (sideAngle * Math.PI) / 180;
-  const dirX = Math.cos(rad);
-  const dirY = Math.sin(rad);
-
-  const pLen = petiole * scale;
-  const rrx = rx * scale;
-  const rry = ry * scale;
-
-  const bx = ax + dirX * pLen;
-  const by = ay + dirY * pLen;
-  const cx = bx + dirX * rry;
-  const cy = by + dirY * rry;
-  const tipX = bx + dirX * (rry * 1.9);
-  const tipY = by + dirY * (rry * 1.9);
-  const deg = (Math.atan2(dirY, dirX) * 180) / Math.PI + 90;
-
-  return { key, ax, ay, cx, cy, bx, by, tipX, tipY, rx: rrx, ry: rry, deg, tone, isTender };
-}
-
-/** 圆卵尤加利叶路径（以 (0,0) 为叶心、上端为叶尖、下端接短叶柄）。 */
-function eucalyptusBladePath(rx: number, ry: number): string {
-  return [
-    `M0,${fmt(-ry * 0.96)}`,
-    `C${fmt(rx * 0.92)},${fmt(-ry * 0.72)} ${fmt(rx * 1.12)},${fmt(ry * 0.18)} ${fmt(rx * 0.42)},${fmt(ry * 0.84)}`,
-    `C${fmt(rx * 0.18)},${fmt(ry * 1.02)} ${fmt(-rx * 0.18)},${fmt(ry * 1.02)} ${fmt(-rx * 0.42)},${fmt(ry * 0.84)}`,
-    `C${fmt(-rx * 1.12)},${fmt(ry * 0.18)} ${fmt(-rx * 0.92)},${fmt(-ry * 0.72)} 0,${fmt(-ry * 0.96)}`,
-    "Z",
-  ].join(" ");
-}
-
-/** 按丰盈溢出量（doneCount - fullI）持续生成外围细嫩副枝，无硬天花板。 */
-function buildSecondaryTwigs(overflow: number, branches: ComputedBranch[]): SecondaryTwig[] {
-  if (overflow <= 0 || branches.length === 0) return [];
-  // 每超出 5 件抽出 1 根细嫩副枝，无硬上限；同时按安全范围收敛坐标防止裁切
-  const twigCount = Math.ceil(overflow / 5);
-  const twigs: SecondaryTwig[] = [];
-
-  for (let i = 0; i < twigCount; i++) {
-    const branch = branches[i % branches.length];
-    if (!branch || branch.progress < 0.35) continue;
-
-    // 随层数轻微外扩，但始终留在 viewBox [12..148] × [10..98] 内
-    const ring = Math.floor(i / branches.length);
-    const u = clamp(0.76 + ((i * 3) % 5) * 0.05 - ring * 0.08, 0.45, 0.98);
-    const anchor = pointAt(branch.curve, u);
-    const baseAngle = Math.atan2(anchor.ty, anchor.tx);
-    const sideSign = i % 2 === 0 ? -1 : 1;
-    const spread = ((38 + ((i * 19) % 28)) * Math.PI) / 180;
-    const len = 8.5 + (i % 3) * 2.1 + Math.min(4, ring * 1.5);
-    const angle = baseAngle + sideSign * spread;
-
-    const ex = clamp(anchor.x + Math.cos(angle) * len, 12, 148);
-    const ey = clamp(anchor.y + Math.sin(angle) * len, 10, 96);
-    const mx = (anchor.x + ex) * 0.5 + (i % 2 === 0 ? -1.8 : 1.8);
-    const my = (anchor.y + ey) * 0.5 - 2.2;
-    const curve = sampleCubic([anchor.x, anchor.y], [mx, my], [ex - Math.cos(angle) * 2, ey - Math.sin(angle) * 2], [ex, ey], 6);
-
-    const leaves: RenderedLeaf[] = [
-      makeLeafGeometry(curve, 0.62, sideSign * 44, 1.8, 3.6, 4.3, (i % 2 === 0 ? 2 : 1), `ab-${i}-a`, 0.88, true),
-      makeLeafGeometry(curve, 0.98, -sideSign * 16, 1.6, 3.9, 4.6, 2, `ab-${i}-b`, 0.92, true),
-    ];
-
-    twigs.push({
-      key: `twig-${i}`,
-      d: `M${fmt(anchor.x)},${fmt(anchor.y)} Q${fmt(mx)},${fmt(my)} ${fmt(ex)},${fmt(ey)}`,
-      leaves,
-    });
-  }
-  return twigs;
+    return { d, hi: i === 1 };
+  });
 }
 
 export default function EucalyptusTree({
@@ -365,418 +824,620 @@ export default function EucalyptusTree({
   width = 160,
   height = 120,
   fullI = TREE_CONFIG.fullI,
-  showAmbientSun = false,
+  ambientSlot = "morning",
+  showAmbient = false,
   pulseKey = 0,
   ambientPulseKey = 0,
+  species,
   ariaLabel,
   className,
 }: EucalyptusTreeProps) {
-  // 仅在挂载后 pulseKey 实际递增时触发轻摇，避免初始挂载或撤销回放正向动效
+  const spec = resolveSpecies(species);
+  const rawUid = useId();
+  const uid = `eb-${rawUid.replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const reducedMotion = useReducedMotion();
+  const ambientScene: TreeAmbientScene = ambientSceneOfSlot(ambientSlot);
+
+  // 树体弹簧摇曳（仅在挂载后 pulseKey 实际递增时触发，避免初始挂载或撤销回放正向动效）
+  const swayControls = useAnimationControls();
   const prevPulseKeyRef = useRef(pulseKey);
-  const [swaySeq, setSwaySeq] = useState(0);
   useLayoutEffect(() => {
     if (pulseKey !== prevPulseKeyRef.current) {
       prevPulseKeyRef.current = pulseKey;
-      if (pulseKey > 0) setSwaySeq((n) => n + 1);
-    }
-  }, [pulseKey]);
-
-  // 暖日入场（false -> true 淡入 300ms）与再打卡轻脉冲（保持 true 且 ambientPulseKey 递增）
-  // 用 useLayoutEffect 在首帧绘制前切换类名，杜绝淡入前闪一下全亮
-  const prevShowSunRef = useRef(showAmbientSun);
-  const prevAmbientPulseRef = useRef(ambientPulseKey);
-  const [sunAnim, setSunAnim] = useState<{ mode: "none" | "enter" | "pulse"; seq: number }>({
-    mode: "none",
-    seq: 0,
-  });
-  useLayoutEffect(() => {
-    const wasShowing = prevShowSunRef.current;
-    const pulseChanged = ambientPulseKey !== prevAmbientPulseRef.current;
-    prevShowSunRef.current = showAmbientSun;
-    prevAmbientPulseRef.current = ambientPulseKey;
-
-    if (!showAmbientSun) {
-      setSunAnim((prev) => (prev.mode === "none" ? prev : { mode: "none", seq: prev.seq }));
-      return;
-    }
-
-    if (!wasShowing) {
-      setSunAnim((prev) => ({ mode: "enter", seq: prev.seq + 1 }));
-    } else if (pulseChanged && ambientPulseKey > 0) {
-      setSunAnim((prev) => ({ mode: "pulse", seq: prev.seq + 1 }));
-    }
-  }, [showAmbientSun, ambientPulseKey]);
-
-  const scene = useMemo(() => {
-    const hVal = clamp(growth.height);
-    const lVal = clamp(growth.leaf);
-    const bVal = clamp(growth.bloom);
-    const overflow = Math.max(0, doneCount - fullI);
-
-    // 柔弧 S 型主干：即使 height=0 也保持轻巧静谧的萌芽基座（绝不空白/枯死）
-    const stemH = hVal <= 0 ? 7.5 : 12 + 74 * Math.pow(hVal, 0.84);
-    const sway = hVal <= 0 ? 0.2 : 0.45 + 0.55 * hVal;
-    const trunkCurve = sampleCubic(
-      [CX, GROUND_Y + 0.8],
-      [CX - 6.8 * sway, GROUND_Y - stemH * 0.34],
-      [CX + 5.6 * sway, GROUND_Y - stemH * 0.70],
-      [CX - 1.1 * sway, GROUND_Y - stemH],
-      14,
-    );
-
-    const baseHW = 1.45 + 3.4 * smooth(hVal / 0.82);
-    const trunkHWs = trunkCurve.pts.map((_, idx) => {
-      const u = idx / (trunkCurve.pts.length - 1);
-      const body = baseHW * (0.24 + 0.76 * Math.pow(1 - u, 1.12));
-      // 接近根部略微外扩形成自然根颈
-      const flare = u < 0.18 ? baseHW * 0.26 * Math.pow(1 - u / 0.18, 1.6) : 0;
-      return body + flare;
-    });
-    const trunkD = ribbonPath(trunkCurve, trunkHWs);
-
-    // 树皮暗纹线（height > 0.16 显现，勾勒微弱受光体积感）
-    let barkCreaseD: string | null = null;
-    if (hVal > 0.16) {
-      const pts: string[] = [];
-      for (let i = 0; i <= 6; i++) {
-        const u = 0.08 + (i / 6) * 0.54;
-        const p = pointAt(trunkCurve, u);
-        // 偏向左侧背光面轻微内收
-        pts.push(`${i === 0 ? "M" : "L"}${fmt(p.x - baseHW * 0.28 * (1 - u * 0.5))},${fmt(p.y)}`);
-      }
-      barkCreaseD = pts.join(" ");
-    }
-
-    // 微展细根（height > 0.25 起柔和钻出地面）
-    const rootP = smooth((hVal - 0.25) / 0.45);
-    const roots: string[] = [];
-    if (rootP > 0.02) {
-      const lLen = 12 * rootP;
-      const rLen = 10.5 * rootP;
-      const leftRoot = sampleCubic(
-        [CX - baseHW * 0.55, GROUND_Y - 1.2],
-        [CX - baseHW - lLen * 0.38, GROUND_Y + 0.2],
-        [CX - baseHW - lLen * 0.78, GROUND_Y + 1.5],
-        [CX - baseHW - lLen, GROUND_Y + 2.2],
-        6,
-      );
-      const rightRoot = sampleCubic(
-        [CX + baseHW * 0.55, GROUND_Y - 1.2],
-        [CX + baseHW + rLen * 0.36, GROUND_Y + 0.1],
-        [CX + baseHW + rLen * 0.76, GROUND_Y + 1.4],
-        [CX + baseHW + rLen, GROUND_Y + 1.9],
-        6,
-      );
-      roots.push(ribbonPath(leftRoot, leftRoot.pts.map((_, i) => Math.max(0.25, baseHW * 0.34 * (1 - i / 6)))));
-      roots.push(ribbonPath(rightRoot, rightRoot.pts.map((_, i) => Math.max(0.25, baseHW * 0.30 * (1 - i / 6)))));
-    }
-
-    // 计算当前已抽出的不对称主枝
-    const branches: ComputedBranch[] = [];
-    const branchMap = new Map<number, ComputedBranch>();
-    for (const spec of BRANCH_SPECS) {
-      const prog = smooth((hVal - spec.startH) / 0.26);
-      if (prog <= 0.06) continue;
-      const anchor = pointAt(trunkCurve, spec.u);
-      const lenScale = 0.22 + 0.78 * prog;
-      const ex = anchor.x + spec.dx * lenScale;
-      const ey = anchor.y + spec.dy * lenScale;
-      const c1: Pt = [anchor.x + spec.dx * lenScale * spec.c1x, anchor.y + spec.dy * lenScale * spec.c1y];
-      const c2: Pt = [anchor.x + spec.dx * lenScale * spec.c2x, anchor.y + spec.dy * lenScale * spec.c2y];
-      const curve = sampleCubic([anchor.x, anchor.y], c1, c2, [ex, ey], 8);
-      const bHW = Math.max(0.65, baseHW * spec.widthRatio * (0.5 + 0.5 * prog));
-      const computed: ComputedBranch = { spec, curve, progress: prog, baseHW: bHW };
-      branches.push(computed);
-      branchMap.set(spec.id, computed);
-    }
-
-    // 叶片严格只挂载到当前已存在的宿主（主干/茎顶 或 已伸出的主枝），绝不浮空
-    const availableSlots = LEAF_SLOTS.filter((slot) => slot.host === "stem" || branchMap.has(slot.host));
-    const targetLeafCount =
-      doneCount <= 0
-        ? 0
-        : Math.min(availableSlots.length, 1 + Math.round(lVal * (LEAF_SLOTS.length - 1)));
-
-    const leafScale = 0.72 + 0.32 * smooth(hVal / 0.65);
-    const leaves: RenderedLeaf[] = [];
-    for (let i = 0; i < targetLeafCount; i++) {
-      const slot = availableSlots[i];
-      const hostCurve = slot.host === "stem" ? trunkCurve : branchMap.get(slot.host)!.curve;
-      // 早春矮芽略微轻巧，长大后圆润饱满
-      const individualScale = slot.alwaysStem ? Math.min(1, leafScale * 0.96) : leafScale;
-      leaves.push(
-        makeLeafGeometry(
-          hostCurve,
-          slot.u,
-          slot.sideAngle,
-          slot.petiole,
-          slot.rx,
-          slot.ry,
-          slot.tone,
-          `leaf-${i}`,
-          individualScale,
-        ),
-      );
-    }
-
-    // 若本月尚无完成记录（height=0, doneCount=0），在芽尖留两枚极小的静默嫩芽瓣
-    const sleepingBud = doneCount <= 0;
-    const tip = pointAt(trunkCurve, 1);
-
-    // 暖金小果簇（bloom > 0，绑定在当前活跃分枝上）
-    const bloomClusters: BloomCluster[] = [];
-    if (bVal > 0) {
-      const activeAnchors = BLOOM_ANCHORS.filter((a) => branchMap.has(a.branchId));
-      const showClusters = Math.max(1, Math.round(bVal * activeAnchors.length));
-      for (let i = 0; i < Math.min(showClusters, activeAnchors.length); i++) {
-        const a = activeAnchors[i];
-        const b = branchMap.get(a.branchId)!;
-        const p = pointAt(b.curve, a.u);
-        const s = smooth(clamp((bVal - i * 0.1) / 0.25));
-        if (s <= 0.1) continue;
-        bloomClusters.push({
-          key: `bloom-${a.branchId}`,
-          x: p.x,
-          y: p.y,
-          berries: a.berries.map((br) => ({
-            dx: br.dx * (0.7 + 0.3 * s),
-            dy: br.dy * (0.7 + 0.3 * s),
-            r: br.r * (0.65 + 0.35 * s),
-          })),
+      if (pulseKey > 0 && !reducedMotion) {
+        void swayControls.start({
+          rotate: [0, 2.5, -1.7, 0.75, 0],
+          transition: { duration: 0.54, ease: [0.22, 1, 0.36, 1] },
         });
       }
     }
+  }, [pulseKey, reducedMotion, swayControls]);
 
-    // 丰盈叠生层：超出 fullI 后抽出外围细嫩副枝 + 最多 5 颗根部落果
-    const secondaryTwigs = buildSecondaryTwigs(overflow, branches);
-    const fallenCount = overflow > 0 ? Math.min(5, Math.ceil(overflow / 8)) : 0;
+  // 氛围天体（晨日 / 暖日 / 弯月）在已点亮态下再次完成事务/习惯时轻柔呼吸脉冲
+  const emblemControls = useAnimationControls();
+  const prevAmbientPulseRef = useRef(ambientPulseKey);
+  const prevShowAmbientRef = useRef(showAmbient);
+  useLayoutEffect(() => {
+    const wasShowing = prevShowAmbientRef.current;
+    const pulseChanged = ambientPulseKey !== prevAmbientPulseRef.current;
+    prevShowAmbientRef.current = showAmbient;
+    prevAmbientPulseRef.current = ambientPulseKey;
 
-    // 软椭圆根部阴影尺寸随生长自然拓宽
-    const shadowRx = 10 + 16 * smooth(Math.max(hVal, lVal * 0.6));
-    const shadowRy = 2.1 + 1.4 * smooth(hVal);
+    if (showAmbient && wasShowing && pulseChanged && ambientPulseKey > 0 && !reducedMotion) {
+      void emblemControls.start({
+        scale: [1, 1.13, 1],
+        transition: { duration: 0.42, ease: [0.22, 1, 0.36, 1] },
+      });
+    }
+  }, [showAmbient, ambientPulseKey, reducedMotion, emblemControls]);
 
-    return {
-      trunkD,
-      barkCreaseD,
-      roots,
-      branches,
-      leaves,
-      secondaryTwigs,
-      bloomClusters,
-      fallenCount,
-      sleepingBud,
-      tip,
-      shadowRx,
-      shadowRy,
-    };
-  }, [growth.height, growth.leaf, growth.bloom, doneCount, fullI]);
+  const scene = useMemo(() => {
+    const hVal = clamp(growth.height, 0, 1);
+    const done = Math.max(0, doneCount);
+    const leafFrac = clamp(done / Math.max(1, fullI), 0, 1);
+    const overflow = Math.max(0, done - fullI);
+    const sx = spec.canopyScaleX ?? 1;
+    const sy = spec.canopyScaleY ?? 1;
 
-  // 按三阶灰绿排序绘制：深色背叶 → 中调主叶 → 浅银前叶，形成自然前后纵深
-  const renderLeafList = (list: RenderedLeaf[]) =>
-    [0, 1, 2].map((toneLayer) =>
-      list
-        .filter((lf) => lf.tone === toneLayer)
-        .map((lf) => {
-          const fill =
-            lf.tone === 0
-              ? "var(--tree-leaf-deep)"
-              : lf.tone === 1
-                ? "var(--tree-leaf-mid)"
-                : "var(--tree-leaf-light)";
-          return (
-            <g key={lf.key} opacity={lf.isTender ? 0.92 : 1}>
-              {/* 短叶柄：直接连接宿主枝/干坐标 */}
-              <path
-                d={`M${fmt(lf.ax)},${fmt(lf.ay)} Q${fmt((lf.ax + lf.bx) * 0.5)},${fmt((lf.ay + lf.by) * 0.5 + 0.8)} ${fmt(lf.bx)},${fmt(lf.by)}`}
-                fill="none"
-                stroke="var(--tree-bark)"
-                strokeWidth="0.7"
-                strokeLinecap="round"
-                opacity="0.72"
-              />
-              {/* 圆卵尤加利叶面 */}
-              <g transform={`translate(${fmt(lf.cx)} ${fmt(lf.cy)}) rotate(${fmt(lf.deg)})`}>
-                <path d={eucalyptusBladePath(lf.rx, lf.ry)} fill={fill} />
-                {/* 极细中脉 */}
-                <path
-                  d={`M0,${fmt(lf.ry * 0.72)} L0,${fmt(-lf.ry * 0.58)}`}
-                  fill="none"
-                  stroke="var(--tree-vein)"
-                  strokeWidth="0.55"
-                  strokeLinecap="round"
-                />
-              </g>
-            </g>
-          );
-        }),
-    );
+    // 当月尚未完成任何事务时保留一截安静萌芽茎 + 2 枚极小芽叶，零惩罚不空白
+    const isDormant = done <= 0;
+    const effectiveH = isDormant ? 0.04 : Math.max(0.04, hVal);
+    const { branches, branchList } = buildSkeleton(effectiveH, overflow, sx, sy);
+
+    const layerBuckets: [RenderedLeaf[], RenderedLeaf[], RenderedLeaf[], RenderedLeaf[]] = [
+      [],
+      [],
+      [],
+      [],
+    ];
+    const dewCandidates: Pt[] = [];
+
+    if (isDormant && branches.T) {
+      const tTop = branches.T.localT;
+      const anchor = bezPt(TRUNK_FULL, tTop - 0.01);
+      const tan = bezTan(TRUNK_FULL, tTop - 0.01);
+      const baseAng = Math.atan2(tan.y, tan.x);
+      const budLeft = computeLeafGeometry(
+        { key: "dorm-l", branchId: "T", u: tTop, angleDeg: -42, petiole: 1.1, len: 5.2, widthRatio: 0.68, curve: -0.05, layer: 2, shadeKey: 2, order: 0, vein: false, reveal: 1 },
+        anchor,
+        baseAng - (42 * Math.PI) / 180,
+        0.92,
+      );
+      const budRight = computeLeafGeometry(
+        { key: "dorm-r", branchId: "T", u: tTop, angleDeg: 40, petiole: 1.1, len: 5.0, widthRatio: 0.66, curve: 0.05, layer: 3, shadeKey: 3, order: 0, vein: false, reveal: 1 },
+        anchor,
+        baseAng + (40 * Math.PI) / 180,
+        0.92,
+      );
+      layerBuckets[2].push(budLeft);
+      layerBuckets[3].push(budRight);
+    } else {
+      const leafItems = generateLeaves(branches, effectiveH, leafFrac, overflow);
+      for (const lf of leafItems) {
+        const br = branches[lf.branchId];
+        if (!br) continue;
+        const anchor = bezPt(br.fullCurve, lf.u);
+        const tan = bezTan(br.fullCurve, lf.u);
+        const ang = Math.atan2(tan.y, tan.x) + (lf.angleDeg * Math.PI) / 180;
+        const ageScale =
+          lerp(0.84, 1.0, smoothstep(0.08, 0.6, effectiveH)) * lerp(0.46, 1.0, lf.reveal);
+        const rendered = computeLeafGeometry(lf, anchor, ang, ageScale);
+        layerBuckets[lf.layer].push(rendered);
+        if (
+          lf.layer >= 2 &&
+          lf.u > 0.5 &&
+          (lf.branchId === "L1" || lf.branchId === "R1" || lf.branchId === "L2" || lf.branchId === "T")
+        ) {
+          dewCandidates.push(rendered.tip);
+        }
+      }
+    }
+
+    // 自然根爪
+    const rootG = smoothstep(0.18, 0.88, effectiveH);
+    const roots =
+      rootG > 0.02
+        ? (() => {
+            const l1 = lerp(3.5, 13.5, rootG);
+            const r1 = lerp(3.0, 12.2, rootG);
+            const m1 = lerp(1.5, 5.2, rootG);
+            const w = lerp(1.1, 2.7, rootG);
+            return [
+              {
+                key: "rt-l",
+                d: taperedPath([BASE_X - 1.6, 108.5, BASE_X - 2.6, 112.8, BASE_X - l1 * 0.55, 114.8, BASE_X - l1, 115.6], w, 0.35, 10, 0),
+                fill: spec.bark,
+                opacity: 1,
+              },
+              {
+                key: "rt-r",
+                d: taperedPath([BASE_X + 1.6, 108.8, BASE_X + 2.8, 112.9, BASE_X + r1 * 0.52, 114.9, BASE_X + r1, 115.6], w * 0.9, 0.32, 10, 0),
+                fill: spec.barkDark,
+                opacity: 0.8,
+              },
+              {
+                key: "rt-m",
+                d: taperedPath([BASE_X + 0.1, 109.8, BASE_X + 0.6, 113.0, BASE_X + m1 * 0.55, 115.0, BASE_X + m1, 116.1], w * 0.62, 0.28, 8, 0),
+                fill: spec.bark,
+                opacity: 0.88,
+              },
+            ];
+          })()
+        : [];
+
+    // 树干与各级分枝（含受光/背光边带与树皮纹）
+    const wood = branchList.map((br) => ({
+      key: br.id,
+      flushOnly: br.flushOnly,
+      bodyD: taperedPath(br.nowCurve, br.w0, br.w1, br.level === 0 ? 18 : 11, br.flare),
+      shadeD: br.flushOnly
+        ? null
+        : edgeShadePath(br.nowCurve, br.w0, br.w1, 1, br.level === 0 ? 0.32 : 0.26, br.level === 0 ? 12 : 8),
+      shadeO: br.level === 0 ? 0.38 : 0.28,
+      hiD: br.flushOnly
+        ? null
+        : edgeShadePath(br.nowCurve, br.w0, br.w1, -1, 0.16, br.level === 0 ? 12 : 8),
+      hiO: br.level === 0 ? 0.3 : 0.2,
+      grain: br.level === 0 ? buildBarkGrain(br) : [],
+    }));
+
+    // 尤加利伞状萼托 + 辐射状蜡金细蕊花苞（height >= 0.65）
+    const buds: RenderedBud[] = [];
+    if (!isDormant && effectiveH >= 0.65) {
+      BLOOM_CLUSTERS.forEach((cl, ci) => {
+        if (effectiveH < cl.thresh) return;
+        const brB = branches[cl.branch];
+        if (!brB || cl.u > brB.localT - 0.02) return;
+        const bScale = smoothstep(cl.thresh, cl.thresh + 0.14, effectiveH);
+        const bAnchor = bezPt(brB.fullCurve, cl.u);
+        const bTan = bezTan(brB.fullCurve, cl.u);
+        const bAng = Math.atan2(bTan.y, bTan.x) + cl.side * 0.9;
+        for (let k = 0; k < cl.count; k++) {
+          const subAng = bAng + (k - (cl.count - 1) * 0.5) * 0.56;
+          const stalkLen = (3.8 + (k % 2) * 0.8) * bScale;
+          const ux = Math.cos(subAng);
+          const uy = Math.sin(subAng);
+          const bx2 = bAnchor.x + ux * stalkLen;
+          const by2 = bAnchor.y + uy * stalkLen;
+          const rCap = (1.55 + (k === 1 ? 0.2 : 0)) * bScale;
+          const stamens: RenderedStamen[] = [];
+          for (let st = -2; st <= 2; st++) {
+            const sa = subAng + st * 0.34;
+            const sl = rCap * (1.28 - Math.abs(st) * 0.1);
+            stamens.push({
+              key: `st-${st}`,
+              x1: bx2,
+              y1: by2,
+              x2: bx2 + Math.cos(sa) * sl,
+              y2: by2 + Math.sin(sa) * sl,
+              hi: st === 0,
+            });
+          }
+          buds.push({
+            key: `bud-${ci}-${k}`,
+            ax: bAnchor.x,
+            ay: bAnchor.y,
+            bx: bx2,
+            by: by2,
+            calyxX: bx2 - ux * rCap * 0.35,
+            calyxY: by2 - uy * rCap * 0.35,
+            calyxRx: rCap * 0.82,
+            calyxRy: rCap * 0.62,
+            rCap,
+            stamens,
+          });
+        }
+      });
+    }
+
+    // 超满叶落果 / 落叶（最多 5 件）
+    const fallen =
+      overflow > 0
+        ? FALLEN_ITEMS.filter((it) => overflow >= it.overflowAt).map((it, idx) => ({
+            ...it,
+            key: `fal-${idx}`,
+            opacity: smoothstep(it.overflowAt - 1, it.overflowAt + 3, overflow) * (it.type === "cap" ? 0.88 : 0.74),
+          }))
+        : [];
+
+    // 栖息在上层叶尖的晨露（最多 3 颗，间距 > 26px）
+    const dewPts: Pt[] = [];
+    if (dewCandidates.length > 0) {
+      dewCandidates.sort((a, b) => a.y - b.y);
+      dewPts.push(dewCandidates[0]);
+      for (let i = 1; i < dewCandidates.length && dewPts.length < 3; i++) {
+        const cand = dewCandidates[i];
+        if (dewPts.every((p) => Math.hypot(p.x - cand.x, p.y - cand.y) > 26)) {
+          dewPts.push(cand);
+        }
+      }
+    }
+
+    const shadowRx = lerp(11, 35, smoothstep(0.08, 0.96, effectiveH));
+    const shadowRy = lerp(2.1, 3.9, smoothstep(0.08, 0.96, effectiveH));
+
+    return { layerBuckets, roots, wood, buds, fallen, dewPts, shadowRx, shadowRy };
+  }, [growth.height, doneCount, fullI, spec.bark, spec.barkDark, spec.canopyScaleX, spec.canopyScaleY]);
+
+  const renderLeaves = (list: RenderedLeaf[]) =>
+    list.map((lf) => {
+      const tone = spec.leaves[lf.shadeKey];
+      return (
+        <g key={lf.key}>
+          <line
+            x1={fmt(lf.ax)}
+            y1={fmt(lf.ay)}
+            x2={fmt(lf.petEndX)}
+            y2={fmt(lf.petEndY)}
+            stroke={spec.petiole}
+            strokeWidth="0.6"
+            strokeLinecap="round"
+          />
+          <path
+            d={lf.bladeD}
+            fill={`url(#${uid}-lg-${lf.shadeKey})`}
+            stroke={tone.edge}
+            strokeWidth="0.38"
+            strokeLinejoin="round"
+          />
+          {lf.veinD && (
+            <path
+              d={lf.veinD}
+              fill="none"
+              stroke={tone.vein}
+              strokeWidth="0.4"
+              strokeLinecap="round"
+            />
+          )}
+          {lf.subVeinD && (
+            <path
+              d={lf.subVeinD}
+              fill="none"
+              stroke={tone.vein}
+              strokeWidth="0.28"
+              strokeLinecap="round"
+              opacity="0.72"
+            />
+          )}
+        </g>
+      );
+    });
 
   return (
     <svg
       className={className ? `euca-tree ${className}` : "euca-tree"}
-      viewBox="0 0 160 120"
+      viewBox="0 0 176 132"
       width={width}
       height={height}
+      preserveAspectRatio="xMidYMid meet"
       role="img"
       aria-label={ariaLabel ?? "本月尤加利树"}
+      style={{ display: "block", overflow: "visible" }}
     >
-      {/* 氛围层：今日至少完成 1 次习惯时在树冠右上方点亮极简暖日（坐标独立，不随树体摇曳） */}
-      <g data-layer="ambient" className="euca-ambient">
-        {showAmbientSun && (
-          <g transform={`translate(${SUN_CX} ${SUN_CY})`}>
-            <g
-              key={`sun-${sunAnim.seq}`}
-              className={
-                sunAnim.mode === "enter"
-                  ? "euca-sun euca-sun-enter"
-                  : sunAnim.mode === "pulse"
-                    ? "euca-sun euca-sun-pulse"
-                    : "euca-sun"
-              }
+      <defs>
+        <linearGradient id={`${uid}-datum`} x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stopColor="var(--tree-datum)" stopOpacity="0" />
+          <stop offset="22%" stopColor="var(--tree-datum)" stopOpacity="1" />
+          <stop offset="78%" stopColor="var(--tree-datum)" stopOpacity="1" />
+          <stop offset="100%" stopColor="var(--tree-datum)" stopOpacity="0" />
+        </linearGradient>
+        <radialGradient id={`${uid}-sh`} cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="var(--tree-shadow)" stopOpacity="1" />
+          <stop offset="68%" stopColor="var(--tree-shadow)" stopOpacity="0.3" />
+          <stop offset="100%" stopColor="var(--tree-shadow)" stopOpacity="0" />
+        </radialGradient>
+        {SHADE_KEYS.map((sk) => (
+          <linearGradient key={sk} id={`${uid}-lg-${sk}`} x1="0%" y1="100%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor={spec.leaves[sk].lo} />
+            <stop offset="100%" stopColor={spec.leaves[sk].hi} />
+          </linearGradient>
+        ))}
+        <radialGradient id={`${uid}-smh`} cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="var(--tree-dawn-halo)" stopOpacity="1" />
+          <stop offset="100%" stopColor="var(--tree-dawn-halo)" stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id={`${uid}-snh`} cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="var(--tree-noon-halo)" stopOpacity="1" />
+          <stop offset="100%" stopColor="var(--tree-noon-halo)" stopOpacity="0" />
+        </radialGradient>
+        <mask id={`${uid}-moon-mask`}>
+          <rect x="132" y="14" width="24" height="24" fill="white" />
+          <circle cx="146.9" cy="23.9" r="4.8" fill="black" />
+        </mask>
+      </defs>
+
+      {/* 后置氛围层：晨日 / 午日薄雾云 / 弯月（无大光晕 / 无靶心环 / 无光束） */}
+      <g data-layer="ambient-back" className="euca-ambient-back">
+        <AnimatePresence initial={false}>
+          {showAmbient && ambientScene === "morning" && (
+            <motion.g
+              key="back-morning"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
             >
-              <circle cx="0" cy="0" r={SUN_DISC_R} fill="var(--tree-sun)" />
-              {SUN_RAYS.map((ray, idx) => (
-                <line
-                  key={idx}
-                  x1={fmt(ray.x1)}
-                  y1={fmt(ray.y1)}
-                  x2={fmt(ray.x2)}
-                  y2={fmt(ray.y2)}
-                  stroke="var(--tree-sun-ray)"
-                  strokeWidth="1.5"
+              <motion.g
+                animate={emblemControls}
+                style={{ transformOrigin: "30px 34px", transformBox: "view-box" }}
+              >
+                <circle cx="30" cy="34" r="9.6" fill={`url(#${uid}-smh)`} />
+                <circle cx="30" cy="34" r="4.3" fill="var(--tree-dawn)" opacity="0.88" />
+              </motion.g>
+            </motion.g>
+          )}
+
+          {showAmbient && ambientScene === "noon" && (
+            <motion.g
+              key="back-noon"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
+            >
+              <motion.g
+                animate={emblemControls}
+                style={{ transformOrigin: "145px 25px", transformBox: "view-box" }}
+              >
+                <circle cx="145" cy="25" r="8.8" fill={`url(#${uid}-snh)`} />
+                <circle cx="145" cy="25" r="3.9" fill="var(--tree-noon)" opacity="0.88" />
+              </motion.g>
+              <motion.g
+                animate={reducedMotion ? { x: 0 } : { x: [-3.5, 3.5, -3.5] }}
+                transition={
+                  reducedMotion
+                    ? undefined
+                    : { duration: 7.2, repeat: Infinity, ease: "easeInOut" }
+                }
+              >
+                <path
+                  d="M 112 34.5 Q 124 31.8 134 34.5 Q 140 33.2 146 35.0 Q 134 36.4 112 34.5 Z"
+                  fill="var(--tree-cloud)"
+                />
+                <path
+                  d="M 18 28.5 Q 28 26.5 38 28.5 Q 28 29.8 18 28.5 Z"
+                  fill="var(--tree-cloud)"
+                  opacity="0.72"
+                />
+              </motion.g>
+            </motion.g>
+          )}
+
+          {showAmbient && ambientScene === "evening" && (
+            <motion.g
+              key="back-evening"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
+            >
+              <motion.g
+                animate={emblemControls}
+                style={{ transformOrigin: "144.2px 25.8px", transformBox: "view-box" }}
+              >
+                <circle
+                  cx="144.2"
+                  cy="25.8"
+                  r="5.3"
+                  fill="var(--tree-eve)"
+                  mask={`url(#${uid}-moon-mask)`}
+                  style={{ opacity: "var(--tree-eve-opacity)" }}
+                />
+              </motion.g>
+            </motion.g>
+          )}
+        </AnimatePresence>
+      </g>
+
+      {/* 地平细线、柔椭圆接触影与超满叶落果/落叶（固定在地面，不随树体摇曳） */}
+      <g data-layer="ground">
+        <line x1="26" y1="115.6" x2="150" y2="115.6" stroke={`url(#${uid}-datum)`} strokeWidth="0.55" />
+        <ellipse
+          cx={fmt(BASE_X + 0.5)}
+          cy="116.0"
+          rx={fmt(scene.shadowRx)}
+          ry={fmt(scene.shadowRy)}
+          fill={`url(#${uid}-sh)`}
+        />
+        {scene.fallen.map((it) => (
+          <g
+            key={it.key}
+            opacity={fmt(it.opacity)}
+            transform={`translate(${it.x} ${it.y}) rotate(${it.rot})`}
+          >
+            {it.type === "cap" ? (
+              <>
+                <ellipse rx={it.r} ry={fmt(it.r * 0.72)} fill={spec.fallenHi} />
+                <ellipse
+                  cx="-0.4"
+                  cy="-0.3"
+                  rx={fmt(it.r * 0.34)}
+                  ry={fmt(it.r * 0.22)}
+                  fill={spec.bloomHi}
+                  opacity="0.72"
+                />
+              </>
+            ) : (
+              <path
+                d={`M ${fmt(-it.r)} 0 Q 0 ${fmt(-it.r * 0.62)} ${fmt(it.r)} 0 Q 0 ${fmt(it.r * 0.5)} ${fmt(-it.r)} 0 Z`}
+                fill={spec.leaves[1].hi}
+              />
+            )}
+          </g>
+        ))}
+      </g>
+
+      {/* 树体组：完成任意事务或习惯时绕根部 (87, 114.6) 轻量弹簧摇曳 */}
+      <motion.g
+        animate={swayControls}
+        style={{ transformOrigin: `${BASE_X}px ${BASE_Y}px`, transformBox: "view-box" }}
+      >
+        <g data-layer="leaves-back-0">{renderLeaves(scene.layerBuckets[0])}</g>
+        <g data-layer="leaves-back-1">{renderLeaves(scene.layerBuckets[1])}</g>
+
+        <g data-layer="trunk" className="euca-trunk">
+          {scene.roots.map((rt) => (
+            <path key={rt.key} d={rt.d} fill={rt.fill} opacity={rt.opacity} />
+          ))}
+          {scene.wood.map((w) => (
+            <g key={w.key}>
+              <path d={w.bodyD} fill={w.flushOnly ? spec.petiole : spec.bark} />
+              {w.shadeD && <path d={w.shadeD} fill={spec.barkDark} opacity={w.shadeO} />}
+              {w.hiD && <path d={w.hiD} fill={spec.barkLight} opacity={w.hiO} />}
+              {w.grain.map((g, gi) => (
+                <path
+                  key={gi}
+                  d={g.d}
+                  fill="none"
+                  stroke={g.hi ? spec.barkHiStroke : spec.barkGrain}
+                  strokeWidth="0.44"
                   strokeLinecap="round"
                 />
               ))}
             </g>
-          </g>
-        )}
-      </g>
+          ))}
+        </g>
 
-      {/* 保持首版修长比例，绕根部中心等比例放大至画布更饱满（配合侧栏 176×132 约放大 1.23×） */}
-      <g transform="translate(80 111) scale(1.12) translate(-80 -104)">
-      {/* 根部柔影固定在地面，不随树体摇曳倾斜 */}
-      <ellipse
-        cx={CX}
-        cy={GROUND_Y + 1.2}
-        rx={fmt(scene.shadowRx)}
-        ry={fmt(scene.shadowRy)}
-        fill="var(--tree-shadow)"
-      />
-      <g
-        key={`body-${swaySeq}`}
-        className={swaySeq > 0 ? "euca-tree-body euca-sway" : "euca-tree-body"}
-      >
-      {/* 树干层：微展细根 + S 型锥形干 + 树皮暗纹 */}
-      <g data-layer="trunk" className="euca-trunk">
-        {scene.roots.map((d, idx) => (
-          <path key={`root-${idx}`} d={d} fill="var(--tree-bark)" />
-        ))}
-        <path d={scene.trunkD} fill="var(--tree-bark)" />
-        {scene.barkCreaseD && (
-          <path
-            d={scene.barkCreaseD}
-            fill="none"
-            stroke="var(--tree-bark-shade)"
-            strokeWidth="0.9"
-            strokeLinecap="round"
-          />
-        )}
-      </g>
+        <g data-layer="leaves-front-2">{renderLeaves(scene.layerBuckets[2])}</g>
 
-      {/* 分枝层：不对称有机主枝 + 丰盈外围细嫩副枝 */}
-      <g data-layer="branches" className="euca-branches">
-        {scene.branches.map((b) => (
-          <path
-            key={`branch-${b.spec.id}`}
-            d={ribbonPath(
-              b.curve,
-              b.curve.pts.map((_, i) => {
-                const u = i / (b.curve.pts.length - 1);
-                return Math.max(0.28, b.baseHW * (1 - 0.76 * u));
-              }),
-            )}
-            fill="var(--tree-bark)"
-          />
-        ))}
-        {scene.secondaryTwigs.map((tw) => (
-          <path
-            key={tw.key}
-            d={tw.d}
-            fill="none"
-            stroke="var(--tree-bark)"
-            strokeWidth="0.85"
-            strokeLinecap="round"
-            opacity="0.86"
-          />
-        ))}
-      </g>
-
-      {/* 叶片层：三阶尤加利灰绿圆卵叶 + 丰盈新叶 */}
-      <g data-layer="leaves" className="euca-leaves">
-        {scene.sleepingBud ? (
-          <g transform={`translate(${fmt(scene.tip.x)} ${fmt(scene.tip.y)})`}>
-            <ellipse cx="-2.4" cy="-1.6" rx="2.6" ry="3.2" fill="var(--tree-leaf-mid)" transform="rotate(-38 -2.4 -1.6)" opacity="0.88" />
-            <ellipse cx="2.3" cy="-1.8" rx="2.4" ry="3.0" fill="var(--tree-leaf-light)" transform="rotate(36 2.3 -1.8)" opacity="0.9" />
-          </g>
-        ) : (
-          <>
-            {renderLeafList(scene.leaves)}
-            {scene.secondaryTwigs.map((tw) => (
-              <g key={`${tw.key}-leaves`}>{renderLeafList(tw.leaves)}</g>
-            ))}
-          </>
-        )}
-      </g>
-
-      {/* 花果层：枝梢暖金小果簇 + 超满叶后落于根影旁的最多 5 颗金果 */}
-      <g data-layer="bloom" className="euca-bloom">
-        {scene.bloomClusters.map((cluster) => (
-          <g key={cluster.key} transform={`translate(${fmt(cluster.x)} ${fmt(cluster.y)})`}>
-            {cluster.berries.map((br, idx) => (
-              <g key={idx}>
+        <g data-layer="bloom" className="euca-bloom">
+          {scene.buds.map((b) => (
+            <g key={b.key}>
+              <line
+                x1={fmt(b.ax)}
+                y1={fmt(b.ay)}
+                x2={fmt(b.bx)}
+                y2={fmt(b.by)}
+                stroke={spec.petiole}
+                strokeWidth="0.48"
+                strokeLinecap="round"
+              />
+              <ellipse
+                cx={fmt(b.calyxX)}
+                cy={fmt(b.calyxY)}
+                rx={fmt(b.calyxRx)}
+                ry={fmt(b.calyxRy)}
+                fill={spec.calyx}
+              />
+              {b.stamens.map((st) => (
                 <line
-                  x1="0"
-                  y1="0"
-                  x2={fmt(br.dx)}
-                  y2={fmt(br.dy)}
-                  stroke="var(--tree-bark)"
-                  strokeWidth="0.6"
-                  opacity="0.7"
+                  key={st.key}
+                  x1={fmt(st.x1)}
+                  y1={fmt(st.y1)}
+                  x2={fmt(st.x2)}
+                  y2={fmt(st.y2)}
+                  stroke={st.hi ? spec.bloomHi : spec.bloom}
+                  strokeWidth="0.46"
+                  strokeLinecap="round"
                 />
-                <circle cx={fmt(br.dx)} cy={fmt(br.dy)} r={fmt(br.r)} fill="var(--tree-bloom)" />
-                <circle
-                  cx={fmt(br.dx - br.r * 0.28)}
-                  cy={fmt(br.dy - br.r * 0.28)}
-                  r={fmt(br.r * 0.34)}
-                  fill="var(--tree-bloom-hi)"
-                  opacity="0.85"
-                />
-              </g>
-            ))}
-          </g>
-        ))}
-        {FALLEN_BERRIES.slice(0, scene.fallenCount).map((fb, idx) => (
-          <g key={`fallen-${idx}`}>
-            <ellipse
-              cx={fmt(fb.x)}
-              cy={fmt(fb.y + fb.r * 0.72)}
-              rx={fmt(fb.r * 1.15)}
-              ry={fmt(fb.r * 0.38)}
-              fill="var(--tree-shadow)"
-              opacity="0.65"
-            />
-            <circle cx={fmt(fb.x)} cy={fmt(fb.y)} r={fmt(fb.r)} fill="var(--tree-bloom)" />
-            <circle
-              cx={fmt(fb.x - fb.r * 0.28)}
-              cy={fmt(fb.y - fb.r * 0.28)}
-              r={fmt(fb.r * 0.32)}
-              fill="var(--tree-bloom-hi)"
-              opacity="0.8"
-            />
-          </g>
-        ))}
-      </g>
-      </g>
+              ))}
+              <circle cx={fmt(b.bx)} cy={fmt(b.by)} r={fmt(b.rCap * 0.62)} fill={spec.bloom} />
+              <circle
+                cx={fmt(b.bx - b.rCap * 0.18)}
+                cy={fmt(b.by - b.rCap * 0.18)}
+                r={fmt(b.rCap * 0.24)}
+                fill={spec.bloomHi}
+                opacity="0.92"
+              />
+            </g>
+          ))}
+        </g>
+
+        <g data-layer="leaves-front-3">{renderLeaves(scene.layerBuckets[3])}</g>
+
+        {/* 前置叶尖晨露（随树体轻摇，始终贴合叶尖） */}
+        <g data-layer="ambient-dew" className="euca-ambient-dew">
+          <AnimatePresence initial={false}>
+            {showAmbient && ambientScene === "morning" && (
+              <motion.g
+                key="dew-layer"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
+              >
+                {scene.dewPts.map((dp, idx) => (
+                  <motion.g
+                    key={`dew-${idx}`}
+                    animate={
+                      reducedMotion
+                        ? { opacity: 0.92 }
+                        : { opacity: [0.62, 1, 0.62] }
+                    }
+                    transition={
+                      reducedMotion
+                        ? undefined
+                        : {
+                            duration: 3.1 + idx * 0.45,
+                            delay: idx * 0.8,
+                            repeat: Infinity,
+                            ease: "easeInOut",
+                          }
+                    }
+                  >
+                    <circle cx={fmt(dp.x)} cy={fmt(dp.y + 0.4)} r="1.32" fill="var(--tree-dew)" opacity="0.86" />
+                    <circle cx={fmt(dp.x - 0.36)} cy={fmt(dp.y - 0.04)} r="0.45" fill="var(--tree-dew-hi)" opacity="0.94" />
+                  </motion.g>
+                ))}
+              </motion.g>
+            )}
+          </AnimatePresence>
+        </g>
+      </motion.g>
+
+      {/* 前置晚间 / 休息暖金萤火 */}
+      <g data-layer="ambient" className="euca-ambient">
+        <AnimatePresence initial={false}>
+          {showAmbient && ambientScene === "evening" && (
+            <motion.g
+              key="front-evening"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
+            >
+              {FIREFLIES.map((ff, idx) => (
+                <motion.g
+                  key={`ff-${idx}`}
+                  animate={
+                    reducedMotion
+                      ? { x: 0, y: 0, opacity: 1 }
+                      : {
+                          x: [0, 1.8, -1.2, 0],
+                          y: [0, -2.6, -3.4, 0],
+                          opacity: [0.55, 1, 0.68, 0.55],
+                        }
+                  }
+                  transition={
+                    reducedMotion
+                      ? undefined
+                      : {
+                          duration: ff.dur,
+                          delay: ff.delay,
+                          repeat: Infinity,
+                          ease: "easeInOut",
+                        }
+                  }
+                >
+                  <circle
+                    cx={ff.x}
+                    cy={ff.y}
+                    r={fmt(ff.r * 2.4)}
+                    fill="var(--tree-firefly)"
+                    style={{ opacity: `calc(var(--tree-firefly-halo-o) * ${ff.haloScale})` }}
+                  />
+                  <circle
+                    cx={ff.x}
+                    cy={ff.y}
+                    r={ff.r}
+                    fill="var(--tree-firefly)"
+                    style={{ opacity: `calc(var(--tree-firefly-o) * ${ff.oScale})` }}
+                  />
+                </motion.g>
+              ))}
+            </motion.g>
+          )}
+        </AnimatePresence>
       </g>
     </svg>
   );

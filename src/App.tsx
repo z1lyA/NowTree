@@ -13,6 +13,7 @@ import { NAV_ICONS, type NavIconKey } from "./components/navIcons";
 import EucalyptusTree from "./components/EucalyptusTree";
 import TitleBar from "./components/TitleBar";
 import HistoryModal from "./components/HistoryModal";
+import ForestModal from "./components/stats/ForestModal";
 import TrashDrop from "./components/TrashDrop";
 import NextDrop from "./components/NextDrop";
 import FocusDrop from "./components/FocusDrop";
@@ -30,12 +31,14 @@ import { useTheme } from "./hooks/useTheme";
 import { useShell } from "./hooks/useShell";
 import { useWeeklyReview } from "./hooks/useWeeklyReview";
 import { useDailyDigest } from "./hooks/useDailyDigest";
+import { useClockSlot } from "./hooks/useClockSlot";
 import { resetStaleReminderMarksOnce } from "./utils/reminderMarks";
 import { isHabitDueToday, isHabitTx } from "./services/habitService";
 import { mergeRows } from "./services/statsService";
 import {
+  ambientSceneOfSlot,
   formatTreeTooltip,
-  hasHabitCompletedOnDay,
+  hasCompletedInClockSlot,
   summarizeMonthTree,
 } from "./services/treeService";
 import { saveFocusIds } from "./utils/focusList";
@@ -66,8 +69,9 @@ const NAV: { key: ViewKey; label: string }[] = [
 
 export default function App() {
   const [view, setView] = useState<ViewKey>("inbox");
-  // 1.5.0：点击侧栏月度树时递增，通知 StatsView 平滑滚动到「林子」卡片；经导航/快捷键切换时归零
-  const [forestScrollKey, setForestScrollKey] = useState(0);
+  // 1.5.0 / 1.7.0：点击侧栏月度树弹出「林子」画廊弹窗；选中某月树时跳到 Stats「月度」页对应月
+  const [forestOpen, setForestOpen] = useState(false);
+  const [treeMonthRequest, setTreeMonthRequest] = useState<{ monthKey: string; seq: number } | null>(null);
   // 0.1.19：记住 Next 视图当前展开的时段，切走再切回时恢复（默认「早」，不重置）
   const [openSlot, setOpenSlot] = useState<TimeSlot | null>("morning");
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -104,18 +108,20 @@ export default function App() {
   const treePulseKey = useTxStore((s) => s.treePulseKey);
   const treeAmbientPulseKey = useTxStore((s) => s.treeAmbientPulseKey);
 
-  // 1.5.0：侧栏月度尤加利树数据（以全局 todayKey 驱动，跨零点 / 跨月自动重算，无常驻轮询）
+  // 1.5.0 / 1.7.0：侧栏光学云团尤加利树数据（以 todayKey + 实时时钟时段驱动，无常驻高频轮询）
+  const { slot: clockSlot, bounds: slotBounds } = useClockSlot();
   const treeRows = useMemo(() => mergeRows(history, active, inbox), [history, active, inbox]);
   const currentMonthKey = todayKey.slice(0, 7);
   const monthlyTree = useMemo(() => {
     const d = new Date(`${todayKey}T12:00:00`);
     return summarizeMonthTree(treeRows, currentMonthKey, d);
   }, [treeRows, currentMonthKey, todayKey]);
-  const hasHabitToday = useMemo(
-    () => hasHabitCompletedOnDay(treeRows, todayKey),
-    [treeRows, todayKey],
+  const ambientActive = useMemo(
+    () => hasCompletedInClockSlot(treeRows, todayKey, clockSlot, slotBounds),
+    [treeRows, todayKey, clockSlot, slotBounds],
   );
-  const treeTooltip = formatTreeTooltip(monthlyTree, hasHabitToday);
+  const ambientScene = ambientSceneOfSlot(clockSlot);
+  const treeTooltip = formatTreeTooltip(monthlyTree, { active: ambientActive, slot: clockSlot });
 
   const navCounts = useMemo<Record<ViewKey, number>>(() => {
     let next = 0;
@@ -188,7 +194,7 @@ export default function App() {
         });
         unOpenView = await listen<string>("nowtree:open-view", (e) => {
           if (e.payload === "inbox") {
-            setForestScrollKey(0);
+            setTreeMonthRequest(null);
             setView("inbox");
           }
         });
@@ -279,6 +285,7 @@ export default function App() {
       setSettingsOpen(false);
       setDataOpen(false);
       setHistoryOpen(false);
+      setForestOpen(false);
       setShortcutsOpen(false);
       setThemeOpen(false);
     },
@@ -314,7 +321,7 @@ export default function App() {
       };
       const v = map[e.key];
       if (v) {
-        setForestScrollKey(0);
+        setTreeMonthRequest(null);
         setView(v);
         // 0.2.0：数字键切换视图后，把当前焦点（鼠标点过的 nav-item）失焦，
         // 避免浏览器因键盘操作点亮 :focus-visible 环、残留绿框。
@@ -389,13 +396,13 @@ export default function App() {
               href="#"
               onClick={(e) => {
                 e.preventDefault();
-                setForestScrollKey(0);
+                setTreeMonthRequest(null);
                 setView(n.key);
               }}
               onKeyDown={(e) => {
                 if (e.key === " ") {
                   e.preventDefault();
-                  setForestScrollKey(0);
+                  setTreeMonthRequest(null);
                   setView(n.key);
                 }
               }}
@@ -408,22 +415,22 @@ export default function App() {
           ))}
         </nav>
 
-        {/* 2.0.0：侧栏底部玻璃树坞（严守 ADR-0002 月度尤加利树与零惩罚暖点；点击跳转 Stats 林子） */}
+        {/* 1.7.0：侧栏底部玻璃树坞（ADR-0002 生长口径 + ADR-0003 氛围与摇曳；点击打开「林子」弹窗） */}
         <button
           type="button"
           className="sidebar-tree"
           title={treeTooltip}
-          aria-label={`${treeTooltip}（点击查看林子）`}
+          aria-label={`${treeTooltip}（点击打开林子）`}
           onClick={(e) => {
-            setView("stats");
-            setForestScrollKey((n) => n + 1);
+            setForestOpen(true);
             e.currentTarget.blur();
           }}
         >
           <EucalyptusTree
             growth={monthlyTree.growth}
             doneCount={monthlyTree.doneCount}
-            showAmbientSun={hasHabitToday}
+            ambientSlot={clockSlot}
+            showAmbient={ambientActive}
             pulseKey={treePulseKey}
             ambientPulseKey={treeAmbientPulseKey}
             width={168}
@@ -431,7 +438,12 @@ export default function App() {
             ariaLabel={treeTooltip}
           />
           <span className="tree-dock-cap">
-            {hasHabitToday && <span className="tree-dock-dot" aria-hidden="true" />}
+            {ambientActive && (
+              <span
+                className={`tree-dock-dot tree-dock-dot--${ambientScene}`}
+                aria-hidden="true"
+              />
+            )}
             <span>
               {currentMonthKey.slice(5, 7)}月 · {monthlyTree.activeDays}天活跃
             </span>
@@ -563,13 +575,31 @@ export default function App() {
             {view === "waiting" && <CategoryListView category="waiting" />}
             {view === "someday" && <CategoryListView category="someday" />}
             {view === "habits" && <HabitsView />}
-            {view === "stats" && <StatsView forestScrollKey={forestScrollKey} />}
+            {view === "stats" && <StatsView treeMonthRequest={treeMonthRequest} />}
           </motion.div>
         </main>
       </div>
 
       <AnimatePresence>
         {historyOpen && <HistoryModal key="history" onClose={() => setHistoryOpen(false)} />}
+        {forestOpen && (
+          <ForestModal
+            key="forest"
+            rows={treeRows}
+            todayKey={todayKey}
+            ambientActive={ambientActive}
+            ambientSlot={clockSlot}
+            onSelectMonth={(mk) => {
+              setForestOpen(false);
+              setView("stats");
+              setTreeMonthRequest((prev) => ({
+                monthKey: mk,
+                seq: (prev?.seq ?? 0) + 1,
+              }));
+            }}
+            onClose={() => setForestOpen(false)}
+          />
+        )}
         {shortcutsOpen && <ShortcutsModal key="shortcuts" onClose={() => setShortcutsOpen(false)} />}
         {themeOpen && (
           <ThemeModal
