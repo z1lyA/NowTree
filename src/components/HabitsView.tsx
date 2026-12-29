@@ -174,28 +174,31 @@ export default function HabitsView() {
         </ul>
       )}
 
-      {formOpen && (
-        <HabitFormModal
-          habit={editingHabit ?? undefined}
-          onClose={() => {
-            setFormOpen(false);
-            setEditingHabit(null);
-          }}
-        />
-      )}
-
-      {detailHabit && (
-        <HabitDetailModal
-          habit={detailHabit}
-          history={history}
-          onClose={() => setDetailHabitId(null)}
-          onEdit={() => {
-            setEditingHabit(detailHabit);
-            setDetailHabitId(null);
-            setFormOpen(true);
-          }}
-        />
-      )}
+      <AnimatePresence>
+        {formOpen && (
+          <HabitFormModal
+            key="habit-form"
+            habit={editingHabit ?? undefined}
+            onClose={() => {
+              setFormOpen(false);
+              setEditingHabit(null);
+            }}
+          />
+        )}
+        {detailHabit && (
+          <HabitDetailModal
+            key="habit-detail"
+            habit={detailHabit}
+            history={history}
+            onClose={() => setDetailHabitId(null)}
+            onEdit={() => {
+              setEditingHabit(detailHabit);
+              setDetailHabitId(null);
+              setFormOpen(true);
+            }}
+          />
+        )}
+      </AnimatePresence>
 
       <DragGhost tx={dragTx} pos={dragPos} />
     </section>

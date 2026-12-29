@@ -16,6 +16,7 @@ const SHORTCUTS: { key: string; desc: string }[] = [
   { key: "7", desc: "切换到 Stats 视图" },
   { key: "Enter", desc: "快速新增 / 快速保存" },
   { key: "Ctrl + 点击", desc: "Next 视图按需进入多选" },
+  { key: "Ctrl + Z", desc: "撤销刚刚的删除或完成（提示条显示时）" },
   { key: "Esc", desc: "关闭窗口 / 退出多选" },
 ];
 

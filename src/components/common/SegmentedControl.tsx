@@ -1,7 +1,9 @@
 // 2.0：唯一的分段切换器，用于合并全站 5 套各自实现的分段器（习惯周期、历史筛选、
 // Stats 月/年、提醒个性化等）。语义按单选组处理：role="radiogroup" + role="radio" + aria-checked，
 // 采用「漫游 tabindex」——整组只占一个 Tab 停靠点，方向键在选项间移动并即时选中。
-import { useRef, type KeyboardEvent } from "react";
+import { useId, useRef, type KeyboardEvent } from "react";
+import { motion } from "framer-motion";
+import { SEG_THUMB_SPRING } from "../../utils/motion";
 
 export interface SegmentOption<T extends string | number> {
   value: T;
@@ -30,6 +32,7 @@ export default function SegmentedControl<T extends string | number>({
   className,
 }: SegmentedControlProps<T>) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const thumbId = `ui-seg-thumb-${useId()}`;
   const enabled = options.map((o, i) => (o.disabled ? -1 : i)).filter((i) => i >= 0);
 
   function move(from: number, step: 1 | -1) {
@@ -84,7 +87,15 @@ export default function SegmentedControl<T extends string | number>({
             }}
             onKeyDown={(e) => onKeyDown(e, i)}
           >
-            {o.label}
+            {checked && (
+              <motion.span
+                layoutId={thumbId}
+                className="ui-seg-thumb"
+                transition={SEG_THUMB_SPRING}
+                aria-hidden="true"
+              />
+            )}
+            <span className="ui-seg-label">{o.label}</span>
           </button>
         );
       })}

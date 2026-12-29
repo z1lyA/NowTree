@@ -6,9 +6,11 @@
  * （有抗锯齿，避免 GDI region 的台阶锯齿）。--border 与卡片边框同色，边缘无缝衔接；
  * 卡片自身仍有 squircle 圆角。颜色全部走 index.css 的主题变量，跟随深/浅色主题。 */
 
+/* 1.7.0：--border 已改为半透明 rgba，窗口根底必须使用不透明表面色（--bg-elev）
+ * 铺满整窗，避免 WebView2 下露出纯黑边或 alpha 失真；Win32 / DWM 圆角机制保持不变。 */
 html,
 body.reminder-body {
-  background: var(--border) !important;
+  background: var(--bg-elev) !important;
   height: 100%;
   margin: 0;
   overflow: hidden;
@@ -28,7 +30,7 @@ body.reminder-body {
   cursor: grabbing;
 }
 
-/* ===== 卡片（C 方案：强调色头部） ===== */
+/* ===== 卡片（C · 原生毛玻璃：冷灰蓝暗底 / 柔白浅底 + 尤加利青 + 顶边微高光） ===== */
 /* 1.1.9：改为一卡一窗口后，窗口内只剩一张卡，原来的假堆叠层
  * （.rcard-stackwrap / .rcard-layers / .rcard-layer）已删除。
  * 多卡的纵向排列由 Rust 排布各窗口负责，不再用 CSS 画边缘。 */
@@ -37,21 +39,22 @@ body.reminder-body {
   --rcard-accent: var(--accent);
   position: relative;
   background: var(--bg-elev);
-  border: 1px solid var(--border);
-  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-card);
   /* 连续曲率圆角（超椭圆 K=2，苹果风格）；不支持的 WebView2 会忽略此行、退回普通圆弧。
    * border-radius 保留：既是形状尺寸来源，也是不支持时的降级回退。 */
   corner-shape: squircle;
+  box-shadow: var(--inner-highlight);
   /* 1.1.9：去掉阴影与滑入位移——窗口不透明后阴影会被边界裁掉，
    * translateY 的首帧还会在卡片顶部露出一条深灰底，改为纯淡入。 */
   animation: rcard-in 0.18s ease-out;
   overflow: hidden;
 }
 .rcard--review {
-  --rcard-accent: #c08a2e;
+  --rcard-accent: var(--warn);
 }
 .rcard--daily {
-  --rcard-accent: #4f8fc6;
+  --rcard-accent: var(--slot-evening);
 }
 
 @keyframes rcard-in {
@@ -68,13 +71,25 @@ body.reminder-body {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 9px 13px 10px;
+  padding: 10px 14px 11px;
   background: linear-gradient(
     135deg,
-    var(--rcard-accent),
-    color-mix(in srgb, var(--rcard-accent) 55%, #111)
+    color-mix(in srgb, var(--rcard-accent) 44%, #10171C),
+    color-mix(in srgb, var(--rcard-accent) 18%, #10171C)
   );
-  color: #f4fff9;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  color: #f4f8f7;
+}
+:root[data-theme="light"] .rcard-head {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--rcard-accent) 92%, #13201C),
+    color-mix(in srgb, var(--rcard-accent) 76%, #1E2E29)
+  );
+  border-bottom: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.30);
+  color: #ffffff;
 }
 
 .rcard-headtext {
@@ -85,37 +100,45 @@ body.reminder-body {
 .rcard-kind {
   display: block;
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.82);
-  letter-spacing: 0.4px;
+  color: rgba(255, 255, 255, 0.84);
+  letter-spacing: 0.3px;
 }
 
 .rcard-title {
   margin: 1px 0 0;
-  font-size: 15.5px;
+  font-size: 16px;
   font-weight: 600;
   line-height: 1.35;
   color: #ffffff;
   word-break: break-word;
 }
 .rcard--daily .rcard-title {
-  font-size: 16.5px;
+  font-size: 16px;
 }
 
 .rcard-close {
   flex-shrink: 0;
-  width: 22px;
-  height: 22px;
-  line-height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  line-height: 1;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: rgba(255, 255, 255, 0.85);
-  font-size: 17px;
+  font-size: 16px;
   cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 .rcard-close:hover {
   background: rgba(255, 255, 255, 0.18);
   color: #ffffff;
+}
+.rcard-close:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.65);
+  outline-offset: 1px;
 }
 
 .rcard-body {
@@ -193,25 +216,30 @@ body.reminder-body {
 
 .rcard-actions .btn-primary,
 .rcard-actions .btn-ghost {
-  padding: 3px 10px;
+  padding: 4px 12px;
   font-size: 12px;
-  border-radius: 6px;
+  border-radius: var(--radius-pill);
 }
 
-/* 主按钮跟随卡片头部的强调色（事务=绿 / 回顾=琥珀 / 摘要=蓝），
- * 让「完成 / 去整理 / 开始今天」与头部是一套配色；次级按钮 hover 也走同色。 */
+/* 主按钮跟随卡片头部的强调色（事务=尤加利青 / 回顾=琥珀 / 摘要=靛蓝），
+ * 浅色下切到 --on-accent（白字）保证对比度达标；次级按钮 hover 走同色。 */
 .rcard-actions .btn-primary {
   background: var(--rcard-accent);
   border-color: var(--rcard-accent);
-  color: #08130d;
+  color: var(--on-accent);
   font-weight: 600;
 }
 .rcard-actions .btn-primary:hover {
-  background: color-mix(in srgb, var(--rcard-accent) 82%, #ffffff);
-  border-color: color-mix(in srgb, var(--rcard-accent) 82%, #ffffff);
+  background: color-mix(in srgb, var(--rcard-accent) 86%, #ffffff);
+  border-color: color-mix(in srgb, var(--rcard-accent) 86%, #ffffff);
 }
 
 .rcard-actions .btn-ghost:hover {
   color: var(--rcard-accent);
   border-color: var(--rcard-accent);
+}
+.rcard-actions .btn-primary:focus-visible,
+.rcard-actions .btn-ghost:focus-visible {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 2px;
 }

@@ -539,40 +539,48 @@ export default function GenericListView({ mode }: GenericListViewProps) {
         )}
       </div>
 
-      {selMode && (
-        <BatchBar
-          count={selected.size}
-          onSelectAll={selectAll}
-          onCancel={() => {
-            clearSel();
-            setSelMode(false);
-          }}
-          onMove={!inboxMode ? moveTo : undefined}
-          onDelete={batchDelete}
-        />
-      )}
+      <AnimatePresence>
+        {selMode && (
+          <BatchBar
+            key="batch-bar"
+            count={selected.size}
+            onSelectAll={selectAll}
+            onCancel={() => {
+              clearSel();
+              setSelMode(false);
+            }}
+            onMove={!inboxMode ? moveTo : undefined}
+            onDelete={batchDelete}
+          />
+        )}
+      </AnimatePresence>
 
-      {converting && batchQueue.length === 0 && (
-        <ConvertModal tx={converting} onClose={() => setConverting(null)} />
-      )}
-      {batchQueue.length > 0 && batchIdx < batchQueue.length && (
-        <ConvertModal
-          key={batchQueue[batchIdx].id}
-          tx={batchQueue[batchIdx]}
-          onConverted={advanceBatch}
-          onClose={abortBatch}
-        />
-      )}
-      {editing && (
-        <EditModal
-          tx={editing}
-          inbox={inboxMode}
-          onDelete={inboxMode ? () => removeInbox(editing.id) : undefined}
-          onClose={() => setEditing(null)}
-        />
-      )}
+      <AnimatePresence>
+        {converting && batchQueue.length === 0 && (
+          <ConvertModal key="convert-single" tx={converting} onClose={() => setConverting(null)} />
+        )}
+        {editing && (
+          <EditModal
+            key="edit"
+            tx={editing}
+            inbox={inboxMode}
+            onDelete={inboxMode ? () => removeInbox(editing.id) : undefined}
+            onClose={() => setEditing(null)}
+          />
+        )}
+        {adding && <AddModal key="add" category={mode} onClose={() => setAdding(false)} />}
+      </AnimatePresence>
 
-      {adding && <AddModal category={mode} onClose={() => setAdding(false)} />}
+      <AnimatePresence mode="wait">
+        {batchQueue.length > 0 && batchIdx < batchQueue.length && (
+          <ConvertModal
+            key={batchQueue[batchIdx].id}
+            tx={batchQueue[batchIdx]}
+            onConverted={advanceBatch}
+            onClose={abortBatch}
+          />
+        )}
+      </AnimatePresence>
 
       <DragGhost tx={dragTx} pos={dragPos} />
     </section>

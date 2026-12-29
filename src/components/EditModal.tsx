@@ -3,6 +3,7 @@
 //   - 含子树 Project 改类别离开 Project 时直接拦截（不再释放删除）；
 //   - 删除统一走分级规则：无子树点了就删 + 5 秒撤销条；有子树弹 DeleteSubtreeModal 确认。
 import { useMemo, useState } from "react";
+import { AnimatePresence } from "framer-motion";
 import Modal from "./common/Modal";
 import SegmentedControl from "./common/SegmentedControl";
 import DeleteSubtreeModal from "./DeleteSubtreeModal";
@@ -268,19 +269,16 @@ export default function EditModal({ tx, onClose, inbox, onDelete, hideCategory, 
         }
         repeatSlot={
           !inbox ? (
-            <div className="field">
-              <span className="tx-prop-label">重复</span>
-              <button
-                type="button"
-                className="repeat-toggle-row"
-                role="switch"
-                aria-checked={false}
-                onClick={() => setRepeatKind("daily")}
-              >
-                <span className="muted">设为习惯</span>
-                <span className="switch" aria-hidden="true" />
-              </button>
-            </div>
+            <button
+              type="button"
+              className={`tx-repeat-switch ${isHabitMode ? "on" : ""}`}
+              role="switch"
+              aria-checked={isHabitMode}
+              onClick={() => setRepeatKind(isHabitMode ? "none" : "daily")}
+            >
+              <span>转为习惯（重复执行）</span>
+              <span className={`switch ${isHabitMode ? "on" : ""}`} aria-hidden="true" />
+            </button>
           ) : undefined
         }
         footerLeft={
@@ -297,19 +295,9 @@ export default function EditModal({ tx, onClose, inbox, onDelete, hideCategory, 
             <>
               {isHabitMode && (
                 <div className="habit-convert-panel">
-                  <button
-                    type="button"
-                    className="repeat-toggle-row repeat-toggle-row--on"
-                    role="switch"
-                    aria-checked={true}
-                    onClick={() => setRepeatKind("none")}
-                  >
-                    <span>重复（习惯模式）</span>
-                    <span className="switch on" aria-hidden="true" />
-                  </button>
-
                   <SegmentedControl
                     ariaLabel="习惯频率模式"
+                    size="sm"
                     stretch
                     value={repeatKind === "weekly_days" || repeatKind === "monthly_days" ? "calendar" : "count"}
                     onChange={(m) => setRepeatKind(m === "calendar" ? "weekly_days" : "daily")}
@@ -323,6 +311,7 @@ export default function EditModal({ tx, onClose, inbox, onDelete, hideCategory, 
                     <div className="habit-sub-row">
                       <SegmentedControl
                         ariaLabel="固定周期"
+                        size="sm"
                         stretch
                         value={repeatKind}
                         onChange={(v) => setRepeatKind(v)}
@@ -376,6 +365,7 @@ export default function EditModal({ tx, onClose, inbox, onDelete, hideCategory, 
                     <div className="habit-sub-row">
                       <SegmentedControl
                         ariaLabel="重复周期"
+                        size="sm"
                         stretch
                         value={repeatKind}
                         onChange={(v) => setRepeatKind(v)}
@@ -402,23 +392,28 @@ export default function EditModal({ tx, onClose, inbox, onDelete, hideCategory, 
                 </div>
               )}
               {showNextToggle && (
-                <div className="field inline-row">
-                  <span>展示在 Next</span>
-                  <NextToggleButton t={tx} />
+                <div className="tx-b-row">
+                  <span className="tx-b-label">Next 视图</span>
+                  <div className="tx-b-inline-slot">
+                    <NextToggleButton t={tx} />
+                  </div>
                 </div>
               )}
             </>
           ) : undefined
         }
       />
-      {confirmSubtree && (
-        <DeleteSubtreeModal
-          title={tx.title}
-          descendantCount={descendantCount}
-          onCancel={() => setConfirmSubtree(false)}
-          onConfirm={() => void executeDelete()}
-        />
-      )}
+      <AnimatePresence>
+        {confirmSubtree && (
+          <DeleteSubtreeModal
+            key="delete-subtree"
+            title={tx.title}
+            descendantCount={descendantCount}
+            onCancel={() => setConfirmSubtree(false)}
+            onConfirm={() => void executeDelete()}
+          />
+        )}
+      </AnimatePresence>
     </Modal>
   );
 }

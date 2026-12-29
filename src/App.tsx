@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState, useRef } from "react";
-import { motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import { appDataDir, join } from "@tauri-apps/api/path";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
@@ -39,7 +39,7 @@ import {
   summarizeMonthTree,
 } from "./services/treeService";
 import { saveFocusIds } from "./utils/focusList";
-import { decideGlobalKey, snapshotFocus } from "./utils/globalKeys";
+import { decideGlobalKey, shouldTriggerUndoToast, snapshotFocus } from "./utils/globalKeys";
 import { checkForUpdate, openReleasesPage } from "./services/updateCheck";
 import type { AvailableUpdate } from "./services/updateCheck";
 import {
@@ -284,10 +284,18 @@ export default function App() {
     },
   });
 
-  // 快捷键：1-5 切换视图；Enter 打开当前视图的加号（nowtree:quick-add 由各视图监听）
+  // 快捷键：1-7 切换视图；Enter 打开当前视图的加号（nowtree:quick-add 由各视图监听）
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = document.activeElement as HTMLElement | null;
+      // Ctrl+Z / Cmd+Z：存在「撤销」动作提示条且非文本输入/无弹窗时触发撤销
+      if (toastAction?.label === "撤销" && shouldTriggerUndoToast(e, snapshotFocus(document))) {
+        e.preventDefault();
+        const action = toastAction;
+        dismissToast();
+        action.onClick();
+        return;
+      }
       // 2.0：焦点仲裁收敛到 utils/globalKeys（含聚焦事务行时 Enter 不触发快速新建）
       const decision = decideGlobalKey(e.key, snapshotFocus(document));
       if (decision !== "shortcut") {
@@ -320,7 +328,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [toastAction, dismissToast]);
 
   // 1.1.7：菜单「检查更新」。结果用 toast 报——「已是最新」弹个窗属于打扰，
   // 只有真发现新版本才挂 UpdateModal。
@@ -560,104 +568,117 @@ export default function App() {
         </main>
       </div>
 
-      {historyOpen && <HistoryModal onClose={() => setHistoryOpen(false)} />}
-      {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
-      {themeOpen && (
-        <ThemeModal theme={theme} onChoose={chooseTheme} onClose={() => setThemeOpen(false)} />
-      )}
-      {dataOpen && (
-        <DataModal
-          onExport={shell.handleExport}
-          onImport={shell.handleImport}
-          onReset={() => shell.setResetConfirmOpen(true)}
-          onClose={() => setDataOpen(false)}
-        />
-      )}
-      {shell.resetConfirmOpen && (
-        <ConfirmModal
-          title="确认清空所有数据"
-          message={
-            <div className="close-confirm">
-              <p className="close-confirm-tip">
-                此操作将<strong>永久删除所有事务</strong>，包括 Inbox、Next Actions、Projects、Waiting、Someday 和历史记录中的内容。
-              </p>
-              <p className="muted close-confirm-tip">
-                删除后无法恢复；若还需要保留记录，请先导出备份。
-              </p>
-              <p className="muted close-confirm-db">
-                数据文件位置：{dbPath || "…"}
-              </p>
-            </div>
-          }
-          confirmLabel="确认清空"
-          tone="danger"
-          onCancel={() => shell.setResetConfirmOpen(false)}
-          onConfirm={shell.confirmReset}
-        />
-      )}
-      {shell.importMeta && (
-        <ConfirmModal
-          title="确认导入备份"
-          message={
-            <div className="close-confirm">
-              <p className="close-confirm-tip">
-                此备份{shell.importMeta.exported_at
-                  ? `生成于 ${new Date(shell.importMeta.exported_at).toLocaleString("zh-CN")}`
-                  : shell.importMeta.latest_updated
-                    ? `最新记录时间为 ${new Date(shell.importMeta.latest_updated).toLocaleString("zh-CN")}（旧版无备份日期）`
-                    : "日期未知"}
-                ，含 <strong>{shell.importMeta.count}</strong> 条事务。
-              </p>
-              <p className="muted close-confirm-tip">
-                导入将以备份内容<strong>覆盖当前全部数据</strong>，且不可撤销。
-              </p>
-            </div>
-          }
-          confirmLabel="确认导入"
-          tone="danger"
-          onCancel={shell.dismissImport}
-          onConfirm={shell.confirmImport}
-        />
-      )}
-        {settingsOpen && (
-        <SettingsModal
-          autostart={shell.autostart}
-          onToggleAutostart={shell.toggleAutostart}
-          checkSoundOn={shell.checkSoundOn}
-          onToggleCheckSound={shell.toggleCheckSound}
-          inboxCount={inbox.length}
-          isDev={isDev}
-          onClose={() => setSettingsOpen(false)}
-        />
+      <AnimatePresence>
+        {historyOpen && <HistoryModal key="history" onClose={() => setHistoryOpen(false)} />}
+        {shortcutsOpen && <ShortcutsModal key="shortcuts" onClose={() => setShortcutsOpen(false)} />}
+        {themeOpen && (
+          <ThemeModal
+            key="theme"
+            theme={theme}
+            onChoose={chooseTheme}
+            onClose={() => setThemeOpen(false)}
+          />
         )}
-      {shell.closeConfirm && (
-        <ConfirmModal
-          title="关闭 NowTree"
-          message="要最小化到托盘，还是退出程序？"
-          cancelLabel="最小化到托盘"
-          confirmLabel="退出"
-          tone="danger"
-          footerLeft={
-            <label className="close-confirm-ask">
-              <input
-                type="checkbox"
-                checked={shell.dontAskAgain}
-                onChange={(e) => shell.setDontAskAgain(e.target.checked)}
-              />
-              不再提示
-            </label>
-          }
-          onClose={shell.dismissCloseConfirm}
-          onCancel={() => shell.chooseClose("tray")}
-          onConfirm={() => shell.chooseClose("exit")}
-        />
-      )}
-      {updateFound && (
-        <UpdateModal
-          available={updateFound}
-          onClose={() => setUpdateFound(null)}
-        />
-      )}
+        {dataOpen && (
+          <DataModal
+            key="data"
+            onExport={shell.handleExport}
+            onImport={shell.handleImport}
+            onReset={() => shell.setResetConfirmOpen(true)}
+            onClose={() => setDataOpen(false)}
+          />
+        )}
+        {shell.resetConfirmOpen && (
+          <ConfirmModal
+            key="reset-confirm"
+            title="确认清空所有数据"
+            message={
+              <div className="close-confirm">
+                <p className="close-confirm-tip">
+                  此操作将<strong>永久删除所有事务</strong>，包括 Inbox、Next Actions、Projects、Waiting、Someday 和历史记录中的内容。
+                </p>
+                <p className="muted close-confirm-tip">
+                  删除后无法恢复；若还需要保留记录，请先导出备份。
+                </p>
+                <p className="muted close-confirm-db">
+                  数据文件位置：{dbPath || "…"}
+                </p>
+              </div>
+            }
+            confirmLabel="确认清空"
+            tone="danger"
+            onCancel={() => shell.setResetConfirmOpen(false)}
+            onConfirm={shell.confirmReset}
+          />
+        )}
+        {shell.importMeta && (
+          <ConfirmModal
+            key="import-confirm"
+            title="确认导入备份"
+            message={
+              <div className="close-confirm">
+                <p className="close-confirm-tip">
+                  此备份{shell.importMeta.exported_at
+                    ? `生成于 ${new Date(shell.importMeta.exported_at).toLocaleString("zh-CN")}`
+                    : shell.importMeta.latest_updated
+                      ? `最新记录时间为 ${new Date(shell.importMeta.latest_updated).toLocaleString("zh-CN")}（旧版无备份日期）`
+                      : "日期未知"}
+                  ，含 <strong>{shell.importMeta.count}</strong> 条事务。
+                </p>
+                <p className="muted close-confirm-tip">
+                  导入将以备份内容<strong>覆盖当前全部数据</strong>，且不可撤销。
+                </p>
+              </div>
+            }
+            confirmLabel="确认导入"
+            tone="danger"
+            onCancel={shell.dismissImport}
+            onConfirm={shell.confirmImport}
+          />
+        )}
+        {settingsOpen && (
+          <SettingsModal
+            key="settings"
+            autostart={shell.autostart}
+            onToggleAutostart={shell.toggleAutostart}
+            checkSoundOn={shell.checkSoundOn}
+            onToggleCheckSound={shell.toggleCheckSound}
+            inboxCount={inbox.length}
+            isDev={isDev}
+            onClose={() => setSettingsOpen(false)}
+          />
+        )}
+        {shell.closeConfirm && (
+          <ConfirmModal
+            key="close-confirm"
+            title="关闭 NowTree"
+            message="要最小化到托盘，还是退出程序？"
+            cancelLabel="最小化到托盘"
+            confirmLabel="退出"
+            tone="danger"
+            footerLeft={
+              <label className="close-confirm-ask">
+                <input
+                  type="checkbox"
+                  checked={shell.dontAskAgain}
+                  onChange={(e) => shell.setDontAskAgain(e.target.checked)}
+                />
+                不再提示
+              </label>
+            }
+            onClose={shell.dismissCloseConfirm}
+            onCancel={() => shell.chooseClose("tray")}
+            onConfirm={() => shell.chooseClose("exit")}
+          />
+        )}
+        {updateFound && (
+          <UpdateModal
+            key="update"
+            available={updateFound}
+            onClose={() => setUpdateFound(null)}
+          />
+        )}
+      </AnimatePresence>
       {/* 1.1.3 / 1.3.0 / 1.5.0：底部居中对称投递口（仅拖拽中显形，按需展示「加入 Next」与「最小启动」） */}
       <div className="drop-dock">
         <TrashDrop />

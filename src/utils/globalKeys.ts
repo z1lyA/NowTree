@@ -28,6 +28,21 @@ export function decideGlobalKey(key: string, s: FocusSnapshot): GlobalKeyDecisio
   return "shortcut";
 }
 
+const TEXT_INPUT_TAGS = new Set(["INPUT", "TEXTAREA", "SELECT"]);
+
+// 仅在非文本输入、无弹窗且无 Alt/Shift 修饰时拦截 Ctrl+Z / Cmd+Z 触发当前「撤销」提示条；
+// 允许焦点停留在按钮或事务行上（刚勾选完成/删除后焦点常留在此处）。
+export function shouldTriggerUndoToast(
+  e: { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean },
+  s: FocusSnapshot,
+): boolean {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return false;
+  if (e.key.toLowerCase() !== "z") return false;
+  if (s.hasModal || s.isContentEditable) return false;
+  if (s.tagName != null && TEXT_INPUT_TAGS.has(s.tagName)) return false;
+  return true;
+}
+
 // DOM 适配：从当前焦点元素与文档生成快照（薄层，不含判定逻辑）。
 export function snapshotFocus(doc: Document): FocusSnapshot {
   const el = doc.activeElement as HTMLElement | null;

@@ -4,6 +4,7 @@
 // 现有开关逻辑（autostart 走 Tauri 命令 / checkSound 走 localStorage）全部复用 App 的 state 与 setter，不重写。
 // 非开关类的子设置（如「时段分界线」）以列表项形式嵌入，点击展开独立子弹窗，数据仍走 localStorage。
 import { useState } from "react";
+import { AnimatePresence } from "framer-motion";
 import Modal from "./common/Modal";
 import Icon from "./common/Icon";
 import SlotBoundsModal from "./SlotBoundsModal";
@@ -136,27 +137,32 @@ export default function SettingsModal({
         </button>
       </div>
 
-      {slotBoundsOpen && (
-        <SlotBoundsModal
-          onClose={() => {
-            refreshSlotBounds();
-            setSlotBoundsOpen(false);
-          }}
-        />
-      )}
-      {weeklyReviewOpen && (
-        <WeeklyReviewModal
-          inboxCount={inboxCount}
-          onSaved={refreshWeeklyReview}
-          onClose={() => setWeeklyReviewOpen(false)}
-        />
-      )}
-      {personalizationOpen && (
-        <ReminderPersonalizationModal
-          onSaved={refreshReminderPrefs}
-          onClose={() => setPersonalizationOpen(false)}
-        />
-      )}
+      <AnimatePresence>
+        {slotBoundsOpen && (
+          <SlotBoundsModal
+            key="slot-bounds"
+            onClose={() => {
+              refreshSlotBounds();
+              setSlotBoundsOpen(false);
+            }}
+          />
+        )}
+        {weeklyReviewOpen && (
+          <WeeklyReviewModal
+            key="weekly-review"
+            inboxCount={inboxCount}
+            onSaved={refreshWeeklyReview}
+            onClose={() => setWeeklyReviewOpen(false)}
+          />
+        )}
+        {personalizationOpen && (
+          <ReminderPersonalizationModal
+            key="personalization"
+            onSaved={refreshReminderPrefs}
+            onClose={() => setPersonalizationOpen(false)}
+          />
+        )}
+      </AnimatePresence>
     </Modal>
   );
 }

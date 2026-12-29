@@ -935,51 +935,56 @@ export default function NextView({
         </section>
       </div>
 
-      {selMode && (
-        <BatchBar
-          count={selected.size}
-          onSelectAll={selectAll}
-          selectAllTitle="仅选中未分配时段的事务"
-          onCancel={() => {
-            clearSel();
-            setSelMode(false);
-          }}
-          onMove={moveTo}
-          onDelete={batchDelete}
-        />
-      )}
+      <AnimatePresence>
+        {selMode && (
+          <BatchBar
+            key="batch-bar"
+            count={selected.size}
+            onSelectAll={selectAll}
+            selectAllTitle="仅选中未分配时段的事务"
+            onCancel={() => {
+              clearSel();
+              setSelMode(false);
+            }}
+            onMove={moveTo}
+            onDelete={batchDelete}
+          />
+        )}
+      </AnimatePresence>
 
-      {editing && (
-        <EditModal
-          tx={editing}
-          onClose={() => setEditing(null)}
-          fromNext={true}
-          hideCategory={!(editing.category === "next_action" && editing.parent_id === null)}
-        />
-      )}
-
-      {detailHabit && (
-        <HabitDetailModal
-          habit={detailHabit}
-          history={history}
-          onClose={() => setDetailHabitId(null)}
-          onEdit={() => {
-            setEditingHabit(detailHabit);
-            setDetailHabitId(null);
-          }}
-        />
-      )}
-
-      {editingHabit && (
-        <HabitFormModal
-          habit={editingHabit}
-          onClose={() => setEditingHabit(null)}
-        />
-      )}
-
-      {adding && (
-        <AddModal category="next_action" onClose={() => setAdding(false)} />
-      )}
+      <AnimatePresence>
+        {editing && (
+          <EditModal
+            key="edit"
+            tx={editing}
+            onClose={() => setEditing(null)}
+            fromNext={true}
+            hideCategory={!(editing.category === "next_action" && editing.parent_id === null)}
+          />
+        )}
+        {detailHabit && (
+          <HabitDetailModal
+            key="habit-detail"
+            habit={detailHabit}
+            history={history}
+            onClose={() => setDetailHabitId(null)}
+            onEdit={() => {
+              setEditingHabit(detailHabit);
+              setDetailHabitId(null);
+            }}
+          />
+        )}
+        {editingHabit && (
+          <HabitFormModal
+            key="habit-form"
+            habit={editingHabit}
+            onClose={() => setEditingHabit(null)}
+          />
+        )}
+        {adding && (
+          <AddModal key="add" category="next_action" onClose={() => setAdding(false)} />
+        )}
+      </AnimatePresence>
 
       <DragGhost tx={dragTx} pos={dragPos} />
     </section>

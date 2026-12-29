@@ -749,42 +749,52 @@ export default function ProjectListView() {
       )}
       </div>
 
-      {selMode && (
-        <BatchBar
-          count={selected.size}
-          onSelectAll={selectAll}
-          onCancel={() => {
-            clearSel();
-            setSelMode(false);
-          }}
-          onMove={moveTo}
-          onDelete={requestBatchDelete}
-        />
-      )}
+      <AnimatePresence>
+        {selMode && (
+          <BatchBar
+            key="batch-bar"
+            count={selected.size}
+            onSelectAll={selectAll}
+            onCancel={() => {
+              clearSel();
+              setSelMode(false);
+            }}
+            onMove={moveTo}
+            onDelete={requestBatchDelete}
+          />
+        )}
+      </AnimatePresence>
 
-      {editing && (
-        <EditModal tx={editing} hideCategory={editingChild} onClose={() => setEditing(null)} />
-      )}
-
-      {adding && (
-        <AddModal category="project" onClose={() => setAdding(false)} />
-      )}
-      {pendingDelete && (
-        <DeleteSubtreeModal
-          title={pendingDelete.kind === "single" ? pendingDelete.tx.title : undefined}
-          descendantCount={pendingDelete.count}
-          onCancel={() => setPendingDelete(null)}
-          onConfirm={() => {
-            const target = pendingDelete;
-            setPendingDelete(null);
-            if (target.kind === "single") {
-              void executeSingleDelete(target.tx.id);
-            } else {
-              void batchDelete();
-            }
-          }}
-        />
-      )}
+      <AnimatePresence>
+        {editing && (
+          <EditModal
+            key="edit"
+            tx={editing}
+            hideCategory={editingChild}
+            onClose={() => setEditing(null)}
+          />
+        )}
+        {adding && (
+          <AddModal key="add" category="project" onClose={() => setAdding(false)} />
+        )}
+        {pendingDelete && (
+          <DeleteSubtreeModal
+            key="delete-subtree"
+            title={pendingDelete.kind === "single" ? pendingDelete.tx.title : undefined}
+            descendantCount={pendingDelete.count}
+            onCancel={() => setPendingDelete(null)}
+            onConfirm={() => {
+              const target = pendingDelete;
+              setPendingDelete(null);
+              if (target.kind === "single") {
+                void executeSingleDelete(target.tx.id);
+              } else {
+                void batchDelete();
+              }
+            }}
+          />
+        )}
+      </AnimatePresence>
 
       {/* 0.1.20：拖拽浮层收敛为共享 DragGhost */}
       <DragGhost tx={dragTx} pos={dragPos} />

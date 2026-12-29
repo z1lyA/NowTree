@@ -5,6 +5,17 @@
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import type { ReactNode, KeyboardEvent } from "react";
+import { motion, useIsPresent } from "framer-motion";
+import {
+  MODAL_OVERLAY_ANIMATE,
+  MODAL_OVERLAY_EXIT,
+  MODAL_OVERLAY_INITIAL,
+  MODAL_OVERLAY_TRANSITION,
+  MODAL_PANEL_ANIMATE,
+  MODAL_PANEL_EXIT,
+  MODAL_PANEL_INITIAL,
+  MODAL_PANEL_TRANSITION,
+} from "../../utils/motion";
 
 interface ModalProps {
   title: string;
@@ -34,10 +45,13 @@ export default function Modal({
   titleExtra,
   headerActions,
 }: ModalProps) {
+  // 退场动画期间让遮罩穿透点击并停用 Esc，防止快速连按二次触发 onClose
+  const isPresent = useIsPresent();
+
   // 0.1.13：Esc 关闭当前弹窗（编辑 / 新增 / 整理 / 快捷键 / 历史等）。
   // 批量转换模式下，ConvertModal 的 onClose 即「中断批量」，故 Esc 也会正确中断。
   useEffect(() => {
-    if (closeOnEsc === false) return;
+    if (closeOnEsc === false || !isPresent) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -46,20 +60,29 @@ export default function Modal({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, closeOnEsc]);
+  }, [onClose, closeOnEsc, isPresent]);
 
   return createPortal(
-    <div
+    <motion.div
       className="modal-overlay"
+      style={isPresent ? undefined : { pointerEvents: "none" }}
+      initial={MODAL_OVERLAY_INITIAL}
+      animate={MODAL_OVERLAY_ANIMATE}
+      exit={MODAL_OVERLAY_EXIT}
+      transition={MODAL_OVERLAY_TRANSITION}
       onMouseDown={(e) => {
         // 1.1.6：默认不再「点遮罩即关闭」——误点空白会把已填写内容全丢掉。
         // 保留 1.0.3 的「仅直接按在遮罩本身」判断，供显式要求 closeOnMask 的弹窗使用。
-        if (!closeOnMask) return;
+        if (!closeOnMask || !isPresent) return;
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div
+      <motion.div
         className={className ? `modal ${className}` : "modal"}
+        initial={MODAL_PANEL_INITIAL}
+        animate={MODAL_PANEL_ANIMATE}
+        exit={MODAL_PANEL_EXIT}
+        transition={MODAL_PANEL_TRANSITION}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           // 0.1.20：弹窗打开时，键盘事件不冒泡到 window。
@@ -76,7 +99,7 @@ export default function Modal({
           </div>
           <div className="modal-head-right">
             {headerActions}
-            <button className="modal-close" onClick={onClose} aria-label="关闭">
+            <button type="button" className="modal-close" onClick={onClose} aria-label="关闭">
               ×
             </button>
           </div>
@@ -84,8 +107,8 @@ export default function Modal({
         <div className="modal-body" onKeyDown={onKeyDown}>
           {children}
         </div>
-      </div>
-    </div>,
+      </motion.div>
+    </motion.div>,
     document.body,
   );
 }
