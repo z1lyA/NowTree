@@ -4,6 +4,43 @@
 
 ---
 
+## 1.7.1（2026-12-29）
+
+本次为 **全站毛玻璃弹窗升级、三类通知弹窗重构与弹窗截断/瞬移修复**：应用内弹窗与浮层统一收口为轻透毛玻璃（方案 A），修复 `.modal` 裁剪时间滚轮等浮层及嵌套模糊透字重影；右下角通知弹窗按场景拆分为三套定制布局（事务紧凑横幅 / 周回顾数字锚点卡 / 时段报刊简卡），修复默认高度闪烁与瞬移问题；每日摘要短句库扩充至 `60` 句，并在「时段分界线」弹窗补齐早时段预览入口。零数据库迁移，兼容既有全部数据与业务流程。
+
+### 优化
+- **应用内弹窗与浮层毛玻璃统一（`src/styles/index.css`）**：
+  - 新增 `--bg-modal`（深 `0.66` / 浅 `0.76`）、`--bg-popover`、`--border-modal`、`--radius-modal: 18px`、`--glass-blur-modal` 与 `--glass-blur-overlay`（`blur(4px)`），遮罩更轻透以保留三点氛围光晕。
+  - `.modal` 内原 `--bg-input` / `--bg-surface` 实心块（分类/优先级、提醒触发器、时间预设与滚轮、标签云、主题卡、按键帽、习惯天数/补勾、星期按钮、历史筛选开关、时段滑块轨道、更新进度条、`.child-add`）统一替换为 `--bg-row` / `--bg-dock` 微凹玻璃与胶囊圆角。
+  - `.side-menu`、`.toast`、`.dropdown-menu`、`.time-popover`、`.parent-picker-pop` 视觉同步统一；清理已删弹窗 `.modal.tree-detail-modal` 死样式（保留 `StatsView` 复用的 `.td-*` 规则）。
+- **三类右下角通知弹窗专属重构（`src/reminder/ReminderApp.tsx`、`src/styles/reminder.css`）**：
+  - **事务提醒（`task`）**：极简紧凑横幅，底部新增 `10s` 倒计时细进度条（悬停自动暂停，切新卡重置）。
+  - **每周回顾（`review`）**：`R1` 数字锚点卡（左侧琥珀待整理数量徽章 + 轻分隔底栏）；主按钮文案为 `去整理`（无箭头）；底栏 `关闭` / `知道了` 补齐描边与微底色（`--bg-row` + `--border`）。
+  - **每日摘要 / 夜间休息（`daily` / `rest`）**：`M1` 时段报刊简卡，增强四时段氛围微晕与线性图标（早间暖金旭日 / 午间尤加利青日中 / 晚间暮蓝弯月微星 / 休息静夜微星弯月，移除 Emoji `🌙`）；任务清单上限改为 `3` 条，超出时在底栏左侧与操作按钮同行提示 `余下 N 条未展示`。
+- **每日摘要短句库扩充（`src/data/quotes.ts`）**：
+  - 从 `15` 句扩充至 `60` 句（保留原 15 句 + 新增 45 句），两个月不重复；文件体积约 `3.6 KB`，运行内存开销可忽略。
+- **时段摘要预览入口（`src/components/SlotBoundsModal.tsx`、`src/services/reminders.ts`）**：
+  - 在「时段分界线」弹窗底栏 `取消` 旁新增 `预览` 按钮（默认预览早时段）；无真实事务时填充 `5` 条示例项以便直观查看 `3` 条 + `余下 2 条未展示` 效果。
+
+### 修复
+- **弹窗内浮层截断与透字重影（`src/styles/index.css`）**：
+  - 将 `.modal` 由 `overflow: hidden` 改为 `overflow: visible`，修复时间滚轮 `.time-popover`、过去时间气泡、父项目标签云与滑块气泡被弹窗边框裁切的问题。
+  - 移除 `.time-popover` / `.parent-picker-pop` / `.dropdown-menu` 上的嵌套 `backdrop-filter`，提高 `--bg-popover` 不透明度（深 `0.94` / 浅 `0.96`），消除 WebView2 下嵌套模糊导致背后文字透出的重影。
+- **提醒窗口空底闪烁与瞬移（`src-tauri/src/reminder.rs`、`src/reminder/ReminderApp.tsx`）**：
+  - 新增 `Slot::needs_reveal`：新建/复用/补位窗口先保持隐藏，改由前端 `useLayoutEffect` 首帧上报 `fit_reminder_card` 真实高度、完成原子落位后再无焦点显示，消除默认高度空底与角落瞬移。
+  - Windows 下改用单次原子 `SetWindowPos(..., SWP_NOZORDER | SWP_NOACTIVATE)` 同步更新尺寸与位置；`MIN_HEIGHT` 由 `60.0` 降至 `48.0`；`preview:daily` 不再顶掉正式每日摘要卡。
+
+### 工程
+- 清理 `src-tauri/src/reminder.rs` 中 Windows 下未使用的 `LogicalSize` / `PhysicalPosition` 导入警告。
+- 版本号同步更新至 `1.7.1`（`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src/App.tsx`、`src-tauri/Cargo.lock`）。
+- 四项自检：`npx tsc --noEmit`、`npm test`（`20/20` 文件，`233/233` 用例）、`npm run build`、`cargo build --manifest-path src-tauri/Cargo.toml` 全部通过。
+
+### 已知限制
+- `归档（Archive）` 工具栏入口继续保持隐藏（`showClean = false`）。
+- `src/components/stats/ForestCard.tsx` 仍保留在仓库内（当前已由 `ForestModal` 承接）。
+
+---
+
 ## 1.7.0（2026-12-29）
 
 本次为 **双岛毛玻璃视觉升级、博物志尤加利树与两页统计视图重构**：主窗口升级为无边框双岛毛玻璃外壳与沉浸顶栏；列表与弹窗全面引入圆环优先级、画布流玻璃质感与克制弹簧动效，并支持 `Ctrl+Z` / `Cmd+Z` 快捷撤销；左下角成长树升级为「博物志精绘尤加利树」与三时段克制氛围（早间蓝露 / 午间薄云 / 晚间弯月萤火），点击即打开「林子」画廊弹窗；`Stats` 重构为两页零滚动视图（`月度` / `总览`）。零数据库迁移，兼容既有全部数据与业务流程。
