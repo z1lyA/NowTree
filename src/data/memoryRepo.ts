@@ -116,6 +116,7 @@ export class MemoryTransactionRepository implements TransactionRepository {
       clear_note,
       clear_completed,
       clear_archived,
+      clear_deadline_date,
       clear_repeat_rule,
       clear_next_due_date,
       clear_repeat_skips,
@@ -128,6 +129,7 @@ export class MemoryTransactionRepository implements TransactionRepository {
     if (clear_parent) next.parent_id = null;
     if (clear_completed) next.completed_time = null;
     if (clear_archived) next.archived_at = null;
+    if (clear_deadline_date) next.deadline_date = null;
     if (clear_repeat_rule) next.repeat_rule = null;
     if (clear_next_due_date) next.next_due_date = null;
     if (clear_repeat_skips) next.repeat_skips = null;

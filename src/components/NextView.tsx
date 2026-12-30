@@ -19,7 +19,7 @@ import {
   CAT_MAP,
 } from "../types/transaction";
 import { isHabitDueToday, isHabitTx } from "../services/habitService";
-import { addToFocusList } from "../utils/focusList";
+import { addToFocusList, loadFocusIds, removeFromFocusList } from "../utils/focusList";
 import EditModal from "./EditModal";
 import AddModal from "./AddModal";
 import HabitDetailModal from "./HabitDetailModal";
@@ -44,7 +44,11 @@ import {
   isBeyondThreshold,
   isInDropDockZone,
 } from "../hooks/dragUtils";
-import { mergeSnapshotsForRestore } from "../services/transactionService";
+import {
+  canDeferToTomorrow,
+  deferToTomorrowPatch,
+  mergeSnapshotsForRestore,
+} from "../services/transactionService";
 
 const SLOTS: TimeSlot[] = ["morning", "noon", "evening"];
 
@@ -260,6 +264,44 @@ export default function NextView({
       })();
     },
     [items, deleteTx, restoreSnapshots],
+  );
+
+  // 1.7.2：一键把未逾期「今日」推迟到明天（原生项与 show_in_next 外来项同口径），
+  // 移回未分配并按需移出最小启动，提供 5 秒撤销还原全部快照字段。
+  const handleDeferToTomorrow = useCallback(
+    async (tx: Transaction) => {
+      if (!canDeferToTomorrow(tx)) return;
+      const prevType = tx.deadline_type;
+      const prevDate = tx.deadline_date;
+      const prevSlot = tx.time_slot;
+      const wasInFocus = loadFocusIds().includes(tx.id);
+      try {
+        await updateTx(tx.id, deferToTomorrowPatch());
+      } catch {
+        showToast("推迟失败，请稍后重试");
+        return;
+      }
+      if (wasInFocus) removeFromFocusList(tx.id);
+      showToast("已推迟到明天", {
+        label: "撤销",
+        onClick: () => {
+          void (async () => {
+            try {
+              await updateTx(tx.id, {
+                deadline_type: prevType,
+                ...(prevDate === null ? { clear_deadline_date: true } : { deadline_date: prevDate }),
+                time_slot: prevSlot,
+              });
+              if (wasInFocus) addToFocusList(tx.id);
+              showToast("已撤销推迟");
+            } catch {
+              showToast("撤销失败，请稍后重试");
+            }
+          })();
+        },
+      });
+    },
+    [updateTx],
   );
 
   // 2.0：常规行尾清空（单击整行编辑）；习惯行 hover/focus 留「跳过今日」
@@ -784,6 +826,11 @@ export default function NextView({
       onToggleDone={() => toggleComplete(t.id)}
       showMeta
       showSource
+      onDeferDeadline={
+        !selMode && dragId == null && canDeferToTomorrow(t)
+          ? () => void handleDeferToTomorrow(t)
+          : undefined
+      }
       expandedNoteId={expandedNoteId}
       setExpandedNoteId={setExpandedNoteId}
       actions={renderRowActions(t)}

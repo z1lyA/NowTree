@@ -84,6 +84,7 @@ export function TxMain({
   tx,
   showMeta = true,
   showSource = false,
+  onDeferDeadline,
   leadingSlot,
   trailingSlot,
   onTitleClick,
@@ -93,6 +94,7 @@ export function TxMain({
   tx: Transaction;
   showMeta?: boolean; // 是否渲染截止 / 提醒（Inbox 行传 false）
   showSource?: boolean; // 是否渲染「来源」标签（next_action / Next 视图传 true）
+  onDeferDeadline?: () => void; // 1.7.2：仅 Next 视图传入；悬停未逾期期限标签原地变为「推迟到明天」
   leadingSlot?: ReactNode; // tx-line 内、标题前的元素（如 Project 折叠箭头）
   trailingSlot?: ReactNode; // tx-line 末尾元素（如 Project 进度条）
   onTitleClick?: () => void; // 点击标题的额外动作（如 Project 父项点标题展开/收起）
@@ -121,6 +123,30 @@ export function TxMain({
           <span className="tx-meta">
             {metaItems.map((item) => {
               if (item.kind === "deadline") {
+                if (onDeferDeadline && !item.overdue) {
+                  return (
+                    <button
+                      key="deadline"
+                      type="button"
+                      className="tx-meta-item tx-deadline tx-deadline-defer"
+                      aria-label={`${item.text}，点击推迟到明天`}
+                      title="改为明天并移回未分配"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDeferDeadline();
+                      }}
+                    >
+                      <span className="tx-deadline-label" aria-hidden="true">
+                        <Icon name="deadline" size={12} />
+                        <span>{item.text}</span>
+                      </span>
+                      <span className="tx-deadline-defer-text" aria-hidden="true">
+                        推迟到明天
+                      </span>
+                    </button>
+                  );
+                }
                 return (
                   <span
                     key="deadline"
@@ -173,6 +199,7 @@ export interface TxRowProps {
   onToggleDone?: () => void;
   showMeta?: boolean;
   showSource?: boolean;
+  onDeferDeadline?: () => void;
   expandedNoteId: number | null;
   setExpandedNoteId: (id: number | null) => void;
   leadingSlot?: ReactNode;
@@ -195,6 +222,7 @@ export default function TxRow({
   onToggleDone,
   showMeta,
   showSource,
+  onDeferDeadline,
   expandedNoteId,
   setExpandedNoteId,
   leadingSlot,
@@ -224,6 +252,7 @@ export default function TxRow({
         tx={tx}
         showMeta={showMeta}
         showSource={showSource}
+        onDeferDeadline={onDeferDeadline}
         leadingSlot={leadingSlot}
         trailingSlot={trailingSlot}
         expandedNoteId={expandedNoteId}

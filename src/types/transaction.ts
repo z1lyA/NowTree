@@ -217,7 +217,10 @@ export const DEADLINE_SPEC: Record<DeadlineType, DeadlineSpec> = {
     },
   },
   tomorrow: {
-    label: (b) => `明天（${b.getMonth() + 1}.${b.getDate() + 1}）`,
+    label: (b) => {
+      const next = new Date(b.getFullYear(), b.getMonth(), b.getDate() + 1);
+      return `明天（${next.getMonth() + 1}.${next.getDate()}）`;
+    },
     end: (b, date) => {
       const anchor = date ? parseDate(date) : new Date(b.getFullYear(), b.getMonth(), b.getDate() + 1);
       return new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate(), 23, 59, 59, 999);

@@ -542,6 +542,70 @@ body {
   color: var(--danger); background: var(--danger-soft);
   border-radius: var(--radius-pill); padding: 0 7px; font-weight: 600;
 }
+/* 1.7.2：Next 视图未逾期「今日」标签整块作为单个 button，内部两层文字仅做透明度切换
+   并禁用 pointer-events，确保悬停/点击标签任意位置（含正中间）都稳定命中「推迟到明天」；
+   用 inline-grid 同格叠放，避免悬停抖动或被 .tx-meta 裁剪。 */
+.tx-deadline-defer {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-grid;
+  align-items: center;
+  justify-items: center;
+  height: 22px;
+  padding: 0 8px;
+  margin: 0;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  line-height: 1;
+  font-family: var(--font-ui-cjk);
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+.tx-deadline-defer > * {
+  grid-area: 1 / 1;
+  pointer-events: none;
+}
+.tx-deadline-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.tx-deadline-defer-text {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.tx-deadline-defer:hover,
+.tx-deadline-defer:focus-visible {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.tx-deadline-defer:hover .tx-deadline-label,
+.tx-deadline-defer:focus-visible .tx-deadline-label {
+  opacity: 0;
+}
+.tx-deadline-defer:hover .tx-deadline-defer-text,
+.tx-deadline-defer:focus-visible .tx-deadline-defer-text {
+  opacity: 1;
+}
+.tx-deadline-defer:focus-visible {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 2px;
+}
+.tx-deadline-defer:active {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+}
 .tx-note {
   font-size: var(--fs-xs); line-height: 18px; margin-top: 2px;
   color: var(--text-muted); min-width: 0; max-width: 100%;

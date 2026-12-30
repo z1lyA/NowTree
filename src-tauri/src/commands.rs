@@ -61,6 +61,8 @@ pub struct PatchInput {
     pub clear_completed: Option<bool>,
     // 清空归档时间：传 true 时把 archived_at 置 NULL（撤销归档）。
     pub clear_archived: Option<bool>,
+    // 清空截止锚点日：传 true 时把 deadline_date 置 NULL（如撤销推迟到明天时还原无锚点旧数据）。
+    pub clear_deadline_date: Option<bool>,
     pub time_slot: Option<String>,
     pub show_in_next: Option<i64>,
     pub order_index: Option<i64>,
@@ -296,7 +298,9 @@ pub fn update_transaction(
     if let Some(v) = patch.deadline_type {
         add!("deadline_type", v);
     }
-    if let Some(v) = patch.deadline_date {
+    if let Some(true) = patch.clear_deadline_date {
+        add!("deadline_date", Option::<String>::None);
+    } else if let Some(v) = patch.deadline_date {
         add!("deadline_date", v);
     }
     if let Some(v) = patch.priority {

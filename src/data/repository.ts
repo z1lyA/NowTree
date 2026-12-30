@@ -42,6 +42,7 @@ export type TransactionPatch = Partial<Transaction> & {
   clear_note?: boolean;
   clear_completed?: boolean;
   clear_archived?: boolean;
+  clear_deadline_date?: boolean;
   clear_repeat_rule?: boolean;
   clear_next_due_date?: boolean;
   clear_repeat_skips?: boolean;

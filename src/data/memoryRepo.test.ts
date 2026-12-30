@@ -117,4 +117,19 @@ describe("MemoryTransactionRepository A3 引用相等修复（1.0.1）", () => {
     expect(reopened.status).toBe("active");
     expect(reopened.completed_time).toBeNull();
   });
+
+  it("clear_deadline_date=true 时显式清空 deadline_date", async () => {
+    const deferred = await repo.update(t.id, {
+      deadline_type: "tomorrow",
+      deadline_date: "2026-12-31",
+    });
+    expect(deferred.deadline_date).toBe("2026-12-31");
+
+    const restored = await repo.update(t.id, {
+      deadline_type: "today",
+      clear_deadline_date: true,
+    });
+    expect(restored.deadline_type).toBe("today");
+    expect(restored.deadline_date).toBeNull();
+  });
 });

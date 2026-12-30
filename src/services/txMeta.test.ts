@@ -93,6 +93,33 @@ describe("txMetaItems", () => {
     ]);
   });
 
+  it("已逾期的相对期限按真实截止锚点日显示「已逾期（M.D）」", () => {
+    const overdueToday = mk({ deadline_type: "today", deadline_date: "2026-06-14" });
+    expect(txMetaItems(overdueToday, {}, now)).toEqual([
+      { kind: "deadline", text: "已逾期（6.14）", overdue: true },
+    ]);
+
+    const overdueWeek = mk({ deadline_type: "week", deadline_date: "2026-06-07" });
+    expect(txMetaItems(overdueWeek, {}, now)).toEqual([
+      { kind: "deadline", text: "已逾期（6.7）", overdue: true },
+    ]);
+
+    const overdueMonth = mk({ deadline_type: "month", deadline_date: "2026-05-31" });
+    expect(txMetaItems(overdueMonth, {}, now)).toEqual([
+      { kind: "deadline", text: "已逾期（5.31）", overdue: true },
+    ]);
+
+    // 旧数据 deadline_date 为空时回退创建时刻
+    const legacyToday = mk({
+      deadline_type: "today",
+      deadline_date: null,
+      created_time: new Date(2026, 5, 10, 9, 0, 0).toISOString(),
+    });
+    expect(txMetaItems(legacyToday, {}, now)).toEqual([
+      { kind: "deadline", text: "已逾期（6.10）", overdue: true },
+    ]);
+  });
+
   it("showMeta=false 时隐藏期限与提醒，仍可显示来源", () => {
     const t = mk({ parent_id: 9, deadline_type: "today", reminder_time: "2026-06-15T08:00" });
     expect(txMetaItems(t, { showMeta: false, showSource: true }, now)).toEqual([

@@ -3,7 +3,8 @@
 // 既没法单测，也让图标风格与文案耦合。这里只产出「类型 + 纯文本 + 是否逾期」，
 // 图标由组件按 kind 选线性 SVG，逾期高亮由组件按 overdue 加样式。
 import type { Transaction } from "../types/transaction";
-import { deadlineOptionLabel, isDeadlineOverdue } from "../types/transaction";
+import { isDeadlineOverdue } from "../types/transaction";
+import { deadlineText } from "../utils/txText";
 
 export type TxMetaItem =
   | { kind: "deadline"; text: string; overdue: boolean }
@@ -34,12 +35,11 @@ export function txMetaItems(
   const { showMeta = true, showSource = false } = opts;
   const items: TxMetaItem[] = [];
   if (showMeta && t.deadline_type !== "none") {
-    // 文案口径与 utils/txText.deadlineText 一致（具体日期显示日期，其余显示相对标签）
-    const text =
-      t.deadline_type === "date" && t.deadline_date
-        ? t.deadline_date
-        : deadlineOptionLabel(t.deadline_type, now);
-    items.push({ kind: "deadline", text, overdue: isDeadlineOverdue(t, now) });
+    items.push({
+      kind: "deadline",
+      text: deadlineText(t, now),
+      overdue: isDeadlineOverdue(t, now),
+    });
   }
   if (showMeta && t.reminder_time) {
     items.push({ kind: "reminder", text: t.reminder_time.replace("T", " ") });

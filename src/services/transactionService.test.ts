@@ -3,6 +3,8 @@ import {
   buildCategoryPatch,
   canShowInNext,
   sourceText,
+  canDeferToTomorrow,
+  deferToTomorrowPatch,
   collectCompletedProjectArchiveIds,
   mergeSnapshotsForRestore,
   nextTogglePatch,
@@ -115,6 +117,59 @@ describe("sourceText", () => {
   });
   it("普通 next_action 无父 → null", () => {
     expect(sourceText(mk({ category: "next_action", parent_id: null }))).toBeNull();
+  });
+});
+
+describe("canDeferToTomorrow / deferToTomorrowPatch (1.7.2)", () => {
+  const now = new Date(2026, 11, 30, 12, 0, 0); // 2026-12-30
+
+  it("未逾期的 today 原生项与 show_in_next 外来项均允许推迟", () => {
+    expect(canDeferToTomorrow(mk({ deadline_type: "today", deadline_date: "2026-12-30" }), now)).toBe(true);
+    expect(
+      canDeferToTomorrow(
+        mk({ category: "next_action", parent_id: 9, show_in_next: true, deadline_type: "today", deadline_date: "2026-12-30" }),
+        now,
+      ),
+    ).toBe(true);
+    expect(
+      canDeferToTomorrow(
+        mk({ category: "waiting", show_in_next: true, deadline_type: "today", deadline_date: "2026-12-30" }),
+        now,
+      ),
+    ).toBe(true);
+    expect(
+      canDeferToTomorrow(
+        mk({ category: "someday", show_in_next: true, deadline_type: "today", deadline_date: "2026-12-30" }),
+        now,
+      ),
+    ).toBe(true);
+  });
+
+  it("已逾期 today、已完成、习惯及非 today 期限均不允许推迟", () => {
+    expect(canDeferToTomorrow(mk({ deadline_type: "today", deadline_date: "2026-12-29" }), now)).toBe(false);
+    expect(canDeferToTomorrow(mk({ status: "completed", deadline_type: "today", deadline_date: "2026-12-30" }), now)).toBe(false);
+    expect(
+      canDeferToTomorrow(
+        mk({ repeat_rule: "weekly_count:3", deadline_type: "today", deadline_date: "2026-12-30" }),
+        now,
+      ),
+    ).toBe(false);
+    for (const dt of ["none", "tomorrow", "week", "next_week", "month"] as const) {
+      expect(canDeferToTomorrow(mk({ deadline_type: dt }), now)).toBe(false);
+    }
+    expect(canDeferToTomorrow(mk({ deadline_type: "date", deadline_date: "2027-01-05" }), now)).toBe(false);
+    expect(canDeferToTomorrow(mk({ deadline_type: "date", deadline_date: "2026-12-20" }), now)).toBe(false);
+  });
+
+  it("deferToTomorrowPatch 正确处理跨月末且不含 show_in_next / reminder_time", () => {
+    const patch = deferToTomorrowPatch(new Date(2026, 11, 31, 20, 0, 0));
+    expect(patch).toEqual({
+      deadline_type: "tomorrow",
+      deadline_date: "2027-01-01",
+      time_slot: "none",
+    });
+    expect("show_in_next" in patch).toBe(false);
+    expect("reminder_time" in patch).toBe(false);
   });
 });
 

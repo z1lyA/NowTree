@@ -234,6 +234,14 @@ describe("deadlineOptionLabel", () => {
     const base = new Date(2026, 0, 15);
     expect(deadlineOptionLabel("today", base)).toContain("今日");
   });
+  it("tomorrow 正确处理普通日期、月末跨月/跨年及闰/平年 2 月末", () => {
+    expect(deadlineOptionLabel("tomorrow", new Date(2026, 0, 15))).toBe("明天（1.16）");
+    expect(deadlineOptionLabel("tomorrow", new Date(2026, 11, 31))).toBe("明天（1.1）");
+    expect(deadlineOptionLabel("tomorrow", new Date(2026, 3, 30))).toBe("明天（5.1）");
+    expect(deadlineOptionLabel("tomorrow", new Date(2024, 1, 28))).toBe("明天（2.29）");
+    expect(deadlineOptionLabel("tomorrow", new Date(2024, 1, 29))).toBe("明天（3.1）");
+    expect(deadlineOptionLabel("tomorrow", new Date(2026, 1, 28))).toBe("明天（3.1）");
+  });
   it("none 返回 无", () => {
     expect(deadlineOptionLabel("none")).toBe("无");
   });

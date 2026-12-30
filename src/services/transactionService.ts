@@ -2,7 +2,8 @@
 // 把散落在各列表视图里的「类别迁移规则 / 是否在 Next 展示 / 来源标签」等纯逻辑
 // 收拢到一处。视图只管渲染与交互，规则都在这里——以后改做法只翻这一本「食谱」。
 import type { Category, DeadlineType, Transaction } from "../types/transaction";
-import { byOrder } from "../types/transaction";
+import { byOrder, isDeadlineOverdue, resolveDeadline } from "../types/transaction";
+import { isHabitTx } from "./habitService";
 
 // 类别迁移补丁（原 GenericListView.catTarget 的业务核心）：
 //   - inbox 禁止互转、拖到自己所在类别无操作：由调用方（视图）早返回拦截，本函数只产补丁；
@@ -45,6 +46,27 @@ export function sourceText(t: Transaction): string | null {
   if (t.category === "waiting") return "来源：Waiting";
   if (t.category === "someday") return "来源：Someday";
   return null;
+}
+
+// 1.7.2：判定事务是否允许在 Next Actions 中悬停「今日」标签一键推迟到明天。
+// 排除已完成、习惯（习惯自带「跳过今日」）、非 today 及已逾期的 today。
+export function canDeferToTomorrow(tx: Transaction, now: Date = new Date()): boolean {
+  if (tx.status === "completed") return false;
+  if (isHabitTx(tx)) return false;
+  if (tx.deadline_type !== "today") return false;
+  if (isDeadlineOverdue(tx, now)) return false;
+  return true;
+}
+
+// 1.7.2：生成「推迟到明天」补丁。
+// 明确不写 show_in_next 与 reminder_time，确保原生项与外来透出项都留在 Next 且不丢失已设提醒。
+export function deferToTomorrowPatch(now: Date = new Date()): Partial<Transaction> {
+  const resolved = resolveDeadline("tomorrow", null, now);
+  return {
+    deadline_type: "tomorrow",
+    deadline_date: resolved.date,
+    time_slot: "none",
+  };
 }
 
 // 某父事务的直接子事务（按 order 排序）——从传入的事务集合中筛选（C5：原在 ProjectListView
