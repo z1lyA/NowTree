@@ -1,13 +1,11 @@
 /* 右下角提醒窗口样式（仅 reminder.html 使用；主窗口不加载）。
- * 1.1.9：一卡一窗口——每个窗口只渲染一张卡，多卡的纵向排列由 Rust 排布窗口负责。
- * 窗口不再依赖逐像素透明——本机 WebView2 下 alpha=0 的像素没有被 DWM 接到桌面，
- * 被当成 RGB(0,0,0) 画出来，于是卡片外那圈留白恒为纯黑。现在整窗铺满 --border，
- * 不留未绘制像素；窗口圆角由 Rust 侧 DWMWA_WINDOW_CORNER_PREFERENCE 交给 DWM 在合成层画
- * （有抗锯齿，避免 GDI region 的台阶锯齿）。--border 与卡片边框同色，边缘无缝衔接；
- * 卡片自身仍有 squircle 圆角。颜色全部走 index.css 的主题变量，跟随深/浅色主题。 */
+ * 1.1.9：一卡一窗口——窗口根底保持不透明表面色（--bg-elev），规避 WebView2 alpha=0 黑边；
+ * 窗口圆角由 Rust DWMWA_WINDOW_CORNER_PREFERENCE 抗锯齿裁剪。
+ * 1.7.1：三类卡片各自定制——
+ *   - task：方向 D 极简紧凑横幅 + 10s 细进度条（悬停暂停）
+ *   - review：R1 数字锚点卡（琥珀待整理数量徽章 + 轻分隔底栏）
+ *   - daily / rest：M1 时段报刊简卡（四时段氛围微晕 + 细引线短句 + 上限 5 条微行清单） */
 
-/* 1.7.0：--border 已改为半透明 rgba，窗口根底必须使用不透明表面色（--bg-elev）
- * 铺满整窗，避免 WebView2 下露出纯黑边或 alpha 失真；Win32 / DWM 圆角机制保持不变。 */
 html,
 body.reminder-body {
   background: var(--bg-elev) !important;
@@ -17,103 +15,32 @@ body.reminder-body {
 }
 
 .reminder-root {
-  /* 不留外边距：任何未绘制的像素在部分 WebView2 环境里都会变成纯黑边。 */
   padding: 0;
   display: flex;
   flex-direction: column;
   user-select: none;
-  /* 1.1.5：悬停时是普通光标；按住卡片空白处才进入「抓取」并拖动窗口。 */
   cursor: default;
 }
-/* 只有按住（点击并保持）时才显示抓取手势，松开即恢复普通光标 */
 .reminder-root:active {
   cursor: grabbing;
 }
 
-/* ===== 卡片（C · 原生毛玻璃：冷灰蓝暗底 / 柔白浅底 + 尤加利青 + 顶边微高光） ===== */
-/* 1.1.9：改为一卡一窗口后，窗口内只剩一张卡，原来的假堆叠层
- * （.rcard-stackwrap / .rcard-layers / .rcard-layer）已删除。
- * 多卡的纵向排列由 Rust 排布各窗口负责，不再用 CSS 画边缘。 */
-
 .rcard {
   --rcard-accent: var(--accent);
+  --rcard-soft: var(--accent-soft);
   position: relative;
   background: var(--bg-elev);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border);
   border-radius: var(--radius-card);
-  /* 连续曲率圆角（超椭圆 K=2，苹果风格）；不支持的 WebView2 会忽略此行、退回普通圆弧。
-   * border-radius 保留：既是形状尺寸来源，也是不支持时的降级回退。 */
   corner-shape: squircle;
   box-shadow: var(--inner-highlight);
-  /* 1.1.9：去掉阴影与滑入位移——窗口不透明后阴影会被边界裁掉，
-   * translateY 的首帧还会在卡片顶部露出一条深灰底，改为纯淡入。 */
-  animation: rcard-in 0.18s ease-out;
+  animation: rcard-in 0.18s var(--ease-out);
   overflow: hidden;
-}
-.rcard--review {
-  --rcard-accent: var(--warn);
-}
-.rcard--daily {
-  --rcard-accent: var(--slot-evening);
 }
 
 @keyframes rcard-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-/* 强调色头部：分类 + 标题（每日摘要卡头部只有问候） */
-.rcard-head {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 10px 14px 11px;
-  background: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--rcard-accent) 44%, #10171C),
-    color-mix(in srgb, var(--rcard-accent) 18%, #10171C)
-  );
-  border-bottom: 1px solid rgba(255, 255, 255, 0.10);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
-  color: #f4f8f7;
-}
-:root[data-theme="light"] .rcard-head {
-  background: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--rcard-accent) 92%, #13201C),
-    color-mix(in srgb, var(--rcard-accent) 76%, #1E2E29)
-  );
-  border-bottom: 1px solid rgba(255, 255, 255, 0.22);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.30);
-  color: #ffffff;
-}
-
-.rcard-headtext {
-  min-width: 0;
-  flex: 1;
-}
-
-.rcard-kind {
-  display: block;
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.84);
-  letter-spacing: 0.3px;
-}
-
-.rcard-title {
-  margin: 1px 0 0;
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 1.35;
-  color: #ffffff;
-  word-break: break-word;
-}
-.rcard--daily .rcard-title {
-  font-size: 16px;
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .rcard-close {
@@ -123,30 +50,27 @@ body.reminder-body {
   justify-content: center;
   width: 24px;
   height: 24px;
+  padding: 0;
   line-height: 1;
   border: none;
   border-radius: var(--radius-pill);
   background: transparent;
-  color: rgba(255, 255, 255, 0.85);
+  color: var(--text-faint);
   font-size: 16px;
   cursor: pointer;
   transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 .rcard-close:hover {
-  background: rgba(255, 255, 255, 0.18);
-  color: #ffffff;
+  background: var(--bg-row-hover);
+  color: var(--text);
 }
 .rcard-close:focus-visible {
-  outline: 2px solid rgba(255, 255, 255, 0.65);
+  outline: 2px solid var(--accent-ring);
   outline-offset: 1px;
 }
 
-.rcard-body {
-  padding: 10px 13px 9px;
-}
-
 .rcard-note {
-  margin: 0;
+  margin: 3px 0 0;
   font-size: 12px;
   line-height: 1.5;
   color: var(--text-muted);
@@ -163,83 +87,395 @@ body.reminder-body {
   font-size: 12px;
   color: var(--danger);
 }
-
-/* ===== 每日摘要 ===== */
-.rcard-date {
+.rcard-error--inset {
   margin: 0;
+  padding: 0 12px 8px 50px;
+}
+
+/* ===== 按钮公共收口（跟随 --rcard-accent） ===== */
+.rcard .btn-primary,
+.rcard .btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 11px;
   font-size: 12px;
-  color: var(--text);
-}
-
-.rcard-quote {
-  margin: 4px 0 0;
-  font-size: 12px;
-  font-style: italic;
-  color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.rcard-sub {
-  margin: 9px 0 4px;
-  font-size: 12px;
-}
-
-.rcard-tasks {
-  margin: 0;
-  padding-left: 16px;
-  max-height: 300px;
-  overflow-y: auto;
-  font-size: 14px;
-  line-height: 1.55;
-}
-
-.rcard-task {
-  margin: 2px 0;
-  word-break: break-word;
-}
-
-.rcard-empty,
-.rcard-rest {
-  margin: 2px 0 0;
-  font-size: 14px;
-}
-
-/* ===== 动作区 ===== */
-.rcard-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
-  margin-top: 9px;
-}
-
-.rcard-actions .btn-primary,
-.rcard-actions .btn-ghost {
-  padding: 4px 12px;
-  font-size: 12px;
+  line-height: 1;
   border-radius: var(--radius-pill);
+  font-family: var(--font-ui-cjk);
+  white-space: nowrap;
+  cursor: pointer;
 }
-
-/* 主按钮跟随卡片头部的强调色（事务=尤加利青 / 回顾=琥珀 / 摘要=靛蓝），
- * 浅色下切到 --on-accent（白字）保证对比度达标；次级按钮 hover 走同色。 */
-.rcard-actions .btn-primary {
+.rcard .btn-primary {
   background: var(--rcard-accent);
-  border-color: var(--rcard-accent);
+  border: 1px solid transparent;
   color: var(--on-accent);
   font-weight: 600;
 }
-.rcard-actions .btn-primary:hover {
-  background: color-mix(in srgb, var(--rcard-accent) 86%, #ffffff);
-  border-color: color-mix(in srgb, var(--rcard-accent) 86%, #ffffff);
+.rcard .btn-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
 }
-
-.rcard-actions .btn-ghost:hover {
-  color: var(--rcard-accent);
-  border-color: var(--rcard-accent);
+.rcard .btn-ghost {
+  background: var(--bg-dock);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
 }
-.rcard-actions .btn-primary:focus-visible,
-.rcard-actions .btn-ghost:focus-visible {
+.rcard .btn-ghost:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--bg-row-hover);
+  border-color: var(--border);
+}
+.rcard .btn-primary:focus-visible,
+.rcard .btn-ghost:focus-visible {
   outline: 2px solid var(--accent-ring);
   outline-offset: 2px;
+}
+
+/* ===== ① 事务提醒：方向 D 极简紧凑横幅 ===== */
+.rcard--task {
+  --rcard-accent: var(--accent);
+  --rcard-soft: var(--accent-soft);
+  background:
+    radial-gradient(200px 90px at 0% 0%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 72%),
+    var(--bg-elev);
+}
+.rcard-task-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+}
+.rcard-task-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--rcard-soft);
+  color: var(--rcard-accent);
+}
+.rcard-task-mid {
+  flex: 1;
+  min-width: 0;
+}
+.rcard-task-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rcard-task-sub {
+  margin: 1px 0 0;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rcard-task-cta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.rcard-progress {
+  height: 2px;
+  width: 100%;
+  background: var(--border-subtle);
+  overflow: hidden;
+}
+.rcard-progress-bar {
+  height: 100%;
+  width: 100%;
+  background: var(--rcard-accent);
+  opacity: 0.85;
+  transform-origin: left center;
+  animation: rcard-countdown 10s linear forwards;
+}
+.reminder-root.is-paused .rcard-progress-bar {
+  animation-play-state: paused;
+}
+@keyframes rcard-countdown {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+/* ===== ② 每周回顾：R1 数字锚点卡 ===== */
+.rcard--review {
+  --rcard-accent: var(--warn);
+  --rcard-soft: var(--warn-soft);
+  background:
+    radial-gradient(220px 120px at 0% 0%, color-mix(in srgb, var(--warn) 18%, transparent), transparent 72%),
+    var(--bg-elev);
+}
+.rcard-review-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 12px 10px 13px;
+}
+.rcard-review-badge {
+  width: 54px;
+  height: 52px;
+  border-radius: 12px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: var(--rcard-soft);
+  border: 1px solid color-mix(in srgb, var(--warn) 28%, transparent);
+}
+.rcard-review-num {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.05;
+  color: var(--warn);
+}
+.rcard-review-lbl {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--warn);
+  opacity: 0.92;
+}
+.rcard-review-body {
+  flex: 1;
+  min-width: 0;
+}
+.rcard-review-krow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.rcard-review-kicker {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--warn);
+}
+.rcard-review-title {
+  margin: 2px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.38;
+  color: var(--text);
+}
+.rcard-review-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 7px 12px;
+  background: var(--bg-dock);
+  border-top: 1px solid var(--border-subtle);
+}
+.rcard-review-foot .btn-ghost {
+  background: var(--bg-row);
+  border-color: var(--border);
+}
+
+/* ===== ③ 每日摘要 / 夜间休息：M1 时段报刊简卡（四时段氛围微晕） ===== */
+.rcard--daily {
+  --rcard-accent: var(--accent);
+  --rcard-soft: var(--accent-soft);
+  --rcard-wash: color-mix(in srgb, var(--accent) 18%, transparent);
+  --rcard-wash-2: transparent;
+  background:
+    radial-gradient(260px 130px at 8% -4%, var(--rcard-wash), transparent 72%),
+    radial-gradient(200px 110px at 96% 100%, var(--rcard-wash-2), transparent 74%),
+    var(--bg-elev);
+}
+.rcard--slot-morning {
+  --rcard-accent: var(--slot-morning);
+  --rcard-soft: var(--warn-soft);
+  --rcard-wash: color-mix(in srgb, var(--slot-morning) 26%, transparent);
+  --rcard-wash-2: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-color: color-mix(in srgb, var(--slot-morning) 28%, var(--border));
+}
+.rcard--slot-noon {
+  --rcard-accent: var(--slot-noon);
+  --rcard-soft: var(--accent-soft);
+  --rcard-wash: color-mix(in srgb, var(--slot-noon) 24%, transparent);
+  --rcard-wash-2: color-mix(in srgb, var(--slot-morning) 9%, transparent);
+  border-color: color-mix(in srgb, var(--slot-noon) 28%, var(--border));
+}
+.rcard--slot-evening {
+  --rcard-accent: var(--slot-evening);
+  --rcard-soft: var(--slot-evening-soft);
+  --rcard-wash: color-mix(in srgb, var(--slot-evening) 26%, transparent);
+  --rcard-wash-2: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-color: color-mix(in srgb, var(--slot-evening) 28%, var(--border));
+}
+.rcard--slot-rest {
+  --rcard-accent: var(--slot-evening);
+  --rcard-soft: var(--slot-evening-soft);
+  --rcard-wash: color-mix(in srgb, var(--slot-evening) 24%, transparent);
+  --rcard-wash-2: color-mix(in srgb, var(--text-faint) 8%, transparent);
+  border-color: color-mix(in srgb, var(--slot-evening) 24%, var(--border));
+  background:
+    radial-gradient(1.2px 1.2px at 84% 26%, rgba(255, 255, 255, 0.45), transparent),
+    radial-gradient(1px 1px at 74% 16%, rgba(255, 255, 255, 0.30), transparent),
+    radial-gradient(1.1px 1.1px at 90% 42%, rgba(255, 255, 255, 0.28), transparent),
+    radial-gradient(250px 125px at 8% -4%, var(--rcard-wash), transparent 72%),
+    radial-gradient(200px 110px at 96% 100%, var(--rcard-wash-2), transparent 74%),
+    var(--bg-elev);
+}
+:root[data-theme="light"] .rcard--slot-rest {
+  background:
+    radial-gradient(250px 125px at 8% -4%, var(--rcard-wash), transparent 72%),
+    radial-gradient(200px 110px at 96% 100%, var(--rcard-wash-2), transparent 74%),
+    var(--bg-elev);
+}
+
+.rcard-daily-inner {
+  padding: 12px 14px 11px;
+}
+.rcard-daily-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.rcard-daily-greet {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.rcard-slot-badge {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--rcard-soft);
+  color: var(--rcard-accent);
+  border: 1px solid color-mix(in srgb, var(--rcard-accent) 26%, transparent);
+}
+.rcard-daily-htext {
+  min-width: 0;
+}
+.rcard-daily-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--text);
+}
+.rcard-daily-date {
+  display: block;
+  margin-top: 1px;
+  font-size: 12px;
+  line-height: 1.25;
+  color: var(--text-faint);
+}
+
+.rcard-quote {
+  margin: 10px 0 0;
+  padding: 1px 0 1px 10px;
+  border-left: 2px solid color-mix(in srgb, var(--rcard-accent) 60%, transparent);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.rcard-rest-line {
+  margin: 9px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.rcard-daily-sec {
+  margin-top: 11px;
+}
+.rcard-daily-shead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+.rcard-daily-pill {
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--rcard-soft);
+  color: var(--rcard-accent);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.rcard-tasks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.rcard-task {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 9px;
+  background: var(--bg-row);
+  border: 1px solid var(--border-subtle);
+  font-size: 13px;
+  line-height: 1.38;
+  color: var(--text);
+}
+.rcard-task-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--rcard-accent);
+  flex-shrink: 0;
+}
+.rcard-task-text {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rcard-empty {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--bg-dock);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.rcard-more {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.rcard-daily-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+}
+.rcard-daily-foot .btn-primary {
+  padding: 0 14px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rcard { animation-duration: 0.01ms; }
+  .rcard-progress-bar { animation: none; }
 }

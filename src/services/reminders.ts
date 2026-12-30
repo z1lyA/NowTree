@@ -10,6 +10,8 @@ import type { ReminderCard } from "./reminderCards";
 import { localDateKey } from "../utils/weeklyReview";
 import { getReminderPrefs, reminderLayoutOf, type ReminderPrefs } from "../utils/reminderPrefs";
 import { isTauri } from "../utils/isTauri";
+import type { ClockSlot } from "../utils/clock";
+import { dailyCardOf } from "./dailyDigest";
 
 const SNOOZE_MINUTES = 5;
 
@@ -73,6 +75,37 @@ export function weeklyReviewPreviewCard(
   now: Date = new Date(),
 ): ReminderCard {
   return { ...weeklyReviewCard(inboxCount, now), key: "preview:review", preview: true };
+}
+
+// 时段摘要的「预览」卡：用独立 preview:daily key，不会顶掉正式每日摘要卡。
+// 若目标时段当前没有真实事务，填充 5 条示例项以完整预览「最多 3 条 + 余下 2 条未展示」效果。
+const DAILY_PREVIEW_SAMPLES = [
+  "梳理文献第三章框架",
+  "回复周报与实验进度",
+  "确认报销发票清单",
+  "预约下午组会投影",
+  "整理读书摘抄笔记",
+];
+
+export function dailyPreviewCard(
+  slot: ClockSlot,
+  active: Transaction[] = [],
+  now: Date = new Date(),
+): ReminderCard {
+  const real = dailyCardOf({ now, slot, active });
+  const tasks =
+    slot === "rest"
+      ? []
+      : real.tasks && real.tasks.length > 0
+        ? real.tasks
+        : DAILY_PREVIEW_SAMPLES;
+  return {
+    ...real,
+    key: "preview:daily",
+    tasks,
+    count: tasks.length,
+    preview: true,
+  };
 }
 
 // Date → 本地 `datetime-local` 字符串（YYYY-MM-DDTHH:MM），与编辑弹窗的存储格式一致。

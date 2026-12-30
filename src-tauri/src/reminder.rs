@@ -22,8 +22,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::{
-    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State, WebviewUrl,
-    WebviewWindow, WebviewWindowBuilder,
+    AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 
 // 窗口标签前缀：完整标签是 `reminder-<槽位序号>`。
@@ -32,11 +31,12 @@ const LABEL_PREFIX: &str = "reminder-";
 const MAX_SLOTS: usize = 6;
 // 相邻卡片的纵向间距（逻辑像素）。
 const STACK_GAP: f64 = 8.0;
-// 页面首次上报真实高度前的占位高度（逻辑像素）：先按它排布，收到 fit 后立刻纠正。
-const DEFAULT_HEIGHT: f64 = 140.0;
+// 页面首次上报真实高度前的占位高度（逻辑像素）：仅用于隐藏建窗占位，
+// 真正显示窗口会等到前端上报实际 DOM 高度并完成原子定位后再执行（零闪动、零瞬移）。
+const DEFAULT_HEIGHT: f64 = 120.0;
 const MIN_WIDTH: f64 = 300.0;
 const MAX_WIDTH: f64 = 520.0;
-const MIN_HEIGHT: f64 = 60.0;
+const MIN_HEIGHT: f64 = 48.0;
 const MAX_HEIGHT: f64 = 720.0;
 const MIN_MARGIN: f64 = 0.0;
 const MAX_MARGIN: f64 = 200.0;
@@ -112,6 +112,8 @@ struct Slot {
     pending: Option<ReminderCard>,
     // 该槽页面是否已完成首次挂载取件
     ready: bool,
+    // 新卡已投递、正在等前端上报真实 DOM 高度后再显示（避免按默认高度闪现再瞬移）
+    needs_reveal: bool,
     // 页面上报的内容高度（逻辑像素），用于纵向排布
     height: f64,
     // 到达顺序（单调递增）。排布按它排序，而不是按槽位序号：
@@ -126,6 +128,7 @@ impl Default for Slot {
             card_kind: None,
             pending: None,
             ready: false,
+            needs_reveal: false,
             height: DEFAULT_HEIGHT,
             order: 0,
         }
@@ -212,7 +215,8 @@ fn relayout(app: &AppHandle, layout: &ReminderLayout) -> Result<(), String> {
         let mut occupied: Vec<(usize, u64, f64)> = slots
             .iter()
             .enumerate()
-            .filter(|(_, s)| s.key.is_some())
+            // 仍在隐藏测量中的槽先不参与排布，等它 fit 后再统一落位，避免其它可见卡提前抖动
+            .filter(|(_, s)| s.key.is_some() && !s.needs_reveal)
             .map(|(i, s)| {
                 let h = if s.height > 0.0 { s.height } else { DEFAULT_HEIGHT };
                 (i, s.order, h)
@@ -249,12 +253,46 @@ fn relayout(app: &AppHandle, layout: &ReminderLayout) -> Result<(), String> {
 
     for (index, height) in entries {
         if let Some(win) = app.get_webview_window(&slot_label(index)) {
-            let _ = win.set_size(LogicalSize::new(layout.width, height));
-            let _ = win.set_position(PhysicalPosition::new(x, y));
+            let h_px = (height * scale).round() as i32;
+            set_window_bounds_atomic(&win, x, y, width_px, h_px, layout.width, height);
         }
         y += (height * scale).round() as i32 + gap_px;
     }
     Ok(())
+}
+
+// 原子更新窗口位置与尺寸（单次 Win32 SetWindowPos）：避免先 set_size 再 set_position
+// 被合成器拆成两帧，彻底消除提醒卡在角落伸缩时的瞬移/抖动感。
+#[cfg(target_os = "windows")]
+fn set_window_bounds_atomic(
+    win: &WebviewWindow,
+    x: i32,
+    y: i32,
+    w_px: i32,
+    h_px: i32,
+    _w_log: f64,
+    _h_log: f64,
+) {
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
+    if let Ok(hwnd) = win.hwnd() {
+        unsafe {
+            let _ = SetWindowPos(hwnd, None, x, y, w_px, h_px, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn set_window_bounds_atomic(
+    win: &WebviewWindow,
+    x: i32,
+    y: i32,
+    _w_px: i32,
+    _h_px: i32,
+    w_log: f64,
+    h_log: f64,
+) {
+    let _ = win.set_size(tauri::LogicalSize::new(w_log, h_log));
+    let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
 }
 
 // 当前前台是否为全屏应用（含 F11 全屏 / 视频 / 演示模式）。
@@ -347,11 +385,11 @@ fn assign_cards(
     let mut to_hide_stale: Vec<usize> = Vec::new();
     let mut overflowed = 0usize;
 
-    // 新批次若含每日摘要卡（早/午/晚及 0 点晚安卡，kind == "daily"），
-    // 自动清理旧的仍在显示或排队的 daily 摘要卡，只保留最新一张；普通事务提醒与每周回顾不受影响。
+    // 新批次若含**正式**每日摘要卡（kind == "daily" 且非 preview 实验卡），
+    // 自动清理旧的仍在显示或排队的 daily 摘要卡，只保留最新一张；预览卡不会顶掉正式卡。
     let incoming_daily_keys: Vec<String> = cards
         .iter()
-        .filter(|c| c.kind == "daily")
+        .filter(|c| c.kind == "daily" && !c.preview.unwrap_or(false))
         .map(|c| c.key.clone())
         .collect();
 
@@ -360,9 +398,10 @@ fn assign_cards(
         let mut overflow = state.overflow.lock().unwrap_or_else(|e| e.into_inner());
 
         if !incoming_daily_keys.is_empty() {
-            overflow.retain(|c| c.kind != "daily" || incoming_daily_keys.contains(&c.key));
+            overflow.retain(|c| c.kind != "daily" || c.preview.unwrap_or(false) || incoming_daily_keys.contains(&c.key));
             for (idx, slot) in slots.iter_mut().enumerate() {
-                if slot.card_kind.as_deref() == Some("daily") {
+                let is_preview = slot.key.as_deref().map(|k| k.starts_with("preview:")).unwrap_or(false);
+                if slot.card_kind.as_deref() == Some("daily") && !is_preview {
                     let is_same = slot
                         .key
                         .as_deref()
@@ -372,6 +411,7 @@ fn assign_cards(
                         slot.key = None;
                         slot.card_kind = None;
                         slot.pending = None;
+                        slot.needs_reveal = false;
                         slot.height = DEFAULT_HEIGHT;
                         slot.order = 0;
                         to_hide_stale.push(idx);
@@ -409,6 +449,8 @@ fn assign_cards(
             };
             slots[idx].key = Some(card.key.clone());
             slots[idx].card_kind = Some(card.kind.clone());
+            // 先标记待测高后显示：前端完成渲染并上报 fit_reminder_card 后才原子落位并显示。
+            slots[idx].needs_reveal = true;
             // 刚释放的旧槽若被本轮新卡立刻复用，不应再被当作旧窗隐藏
             to_hide_stale.retain(|&s| s != idx);
             // 发一个到达序号：后续排布按它排序，确保新卡总在末尾
@@ -438,20 +480,9 @@ fn assign_cards(
         ensure_slot_window(app, *idx, layout.width)?;
     }
 
-    // 先排布；**新建的窗口不在这里显示**——页面挂载取到卡片时才显示（见 take_reminder_card），
-    // 否则会先露出一块空白窗口底再等页面渲染，观感像闪了一下灰块。
+    // 不在此处显示任何新卡窗口：等前端挂载测量真实高度后由 fit_reminder_card 原子定位并显示，
+    // 彻底避免先按默认高度露出一截空底再瞬移到角落。
     relayout(app, &layout)?;
-
-    let mut reveal: Vec<usize> = to_emit.iter().map(|(i, _)| *i).collect();
-    reveal.sort_unstable();
-    reveal.dedup();
-    for idx in reveal {
-        if let Some(win) = app.get_webview_window(&slot_label(idx)) {
-            // 走到这里说明当前不在全屏：恢复置顶（但仍不抢焦点）
-            let _ = win.set_always_on_top(true);
-            let _ = set_visible_without_activation(&win, true);
-        }
-    }
 
     for (idx, card) in to_emit {
         let label = slot_label(idx);
@@ -584,31 +615,22 @@ pub fn schedule_reminder_fire(
 }
 
 // 弹窗页面挂载时取走本槽的暂存卡片，并标记该槽就绪。
-// 槽位由窗口标签推导，页面不需要传参。
-//
-// 显示时机放在这里而不是建窗处：此刻页面已挂载、卡片马上渲染，
-// 显示出来就是内容而不是一块空白窗口底（建窗即显示会闪一下灰块）。
+// 这里先不显示窗口——等前端把卡片 DOM 渲染完毕、调用 fit_reminder_card 报回真实高度并
+// 原子落位后再显示，消除「默认高度空底闪烁 + 瞬移到角落」。
 #[tauri::command]
 pub fn take_reminder_card(
     window: WebviewWindow,
     state: State<'_, ReminderState>,
 ) -> Option<ReminderCard> {
     let idx = slot_index_of_label(window.label())?;
-    let card = {
-        let mut slots = state.slots.lock().unwrap_or_else(|e| e.into_inner());
-        let slot = slots.get_mut(idx)?;
-        slot.ready = true;
-        slot.pending.take()
-    };
-    if card.is_some() {
-        let _ = window.set_always_on_top(true);
-        let _ = set_visible_without_activation(&window, true);
-    }
-    card
+    let mut slots = state.slots.lock().unwrap_or_else(|e| e.into_inner());
+    let slot = slots.get_mut(idx)?;
+    slot.ready = true;
+    slot.pending.take()
 }
 
 // 页面内容高度变化后重排所有提醒窗口（纵向不重叠），保持贴边。
-// 只做尺寸 / 位置更新，**不显示窗口**——显示只在投递卡片时发生，避免关闭后又被顶出来。
+// 若该槽处于 needs_reveal 状态（刚收到新卡、尚未露面），在原子定位完成后再无焦点显示。
 #[tauri::command]
 pub fn fit_reminder_card(
     app: AppHandle,
@@ -624,13 +646,23 @@ pub fn fit_reminder_card(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
-    {
+    let should_reveal = {
         let mut slots = state.slots.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(slot) = slots.get_mut(idx) {
             slot.height = height.clamp(MIN_HEIGHT, MAX_HEIGHT);
+            let r = slot.needs_reveal;
+            slot.needs_reveal = false;
+            r
+        } else {
+            false
         }
+    };
+    relayout(&app, &layout)?;
+    if should_reveal {
+        let _ = window.set_always_on_top(true);
+        let _ = set_visible_without_activation(&window, true);
     }
-    relayout(&app, &layout)
+    Ok(())
 }
 
 // 关闭本窗口的卡片：立即隐藏窗口（保留复用），空出的槽位由排队卡片补位，然后重排。
@@ -656,14 +688,16 @@ pub fn close_reminder_card(app: AppHandle, window: WebviewWindow) -> Result<(), 
             slot.key = None;
             slot.card_kind = None;
             slot.pending = None;
+            slot.needs_reveal = false;
             slot.height = DEFAULT_HEIGHT;
             slot.order = 0;
-            // 排队卡片补位到刚空出的槽（窗口仍在且页面已就绪，直接推事件即可）
+            // 排队卡片补位到刚空出的槽（窗口仍在且页面已就绪，先隐藏等 fit 后显示）
             let mut overflow = state.overflow.lock().unwrap_or_else(|e| e.into_inner());
             if !overflow.is_empty() {
                 let card = overflow.remove(0);
                 slot.key = Some(card.key.clone());
                 slot.card_kind = Some(card.kind.clone());
+                slot.needs_reveal = true;
                 // 补位卡也是「刚到」，取新序号保证排到末尾
                 slot.order = state.order_gen.fetch_add(1, Ordering::SeqCst);
                 slot.height = DEFAULT_HEIGHT;
@@ -675,10 +709,6 @@ pub fn close_reminder_card(app: AppHandle, window: WebviewWindow) -> Result<(), 
     if let Some(card) = promoted {
         let label = slot_label(idx);
         let _ = app.emit_to(label.as_str(), "nowtree:reminder-push", &card);
-        if let Some(win) = app.get_webview_window(&label) {
-            let _ = win.set_always_on_top(true);
-            let _ = set_visible_without_activation(&win, true);
-        }
     }
 
     relayout(&app, &layout)

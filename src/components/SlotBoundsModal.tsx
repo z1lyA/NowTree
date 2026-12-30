@@ -8,6 +8,9 @@ import {
   setSlotBounds,
   type SlotBounds,
 } from "../utils/slotBounds";
+import { dailyPreviewCard, pushReminderCards } from "../services/reminders";
+import { useTxStore } from "../store/useTxStore";
+import { showToast } from "../toast";
 
 interface SlotBoundsModalProps {
   onClose: () => void;
@@ -25,10 +28,23 @@ export default function SlotBoundsModal({ onClose }: SlotBoundsModalProps) {
   const [draft, setDraft] = useState<SlotBounds>(() => ({ ...getSlotBounds() }));
   const [activeKey, setActiveKey] = useState<HandleKey | null>(null);
   const trackRef = useRef<HTMLDivElement>(null);
+  const activeTxs = useTxStore((s) => s.active);
 
   const valid = isValidBounds(draft);
   const { morningStart: m, noonStart: n, eveningStart: e } = draft;
   const pct = (h: number) => `${(h / 24) * 100}%`;
+
+  function previewMorning() {
+    void pushReminderCards([dailyPreviewCard("morning", activeTxs)]).then(
+      (delivered) =>
+        showToast(
+          delivered
+            ? "已弹出早时段摘要预览"
+            : "预览被跳过：弹窗通知已关闭",
+        ),
+      (err) => showToast("弹窗创建失败：" + ((err as Error)?.message ?? String(err))),
+    );
+  }
 
   function startDrag(key: HandleKey, ev: React.PointerEvent<HTMLDivElement>) {
     ev.preventDefault();
@@ -161,6 +177,9 @@ export default function SlotBoundsModal({ onClose }: SlotBoundsModalProps) {
           </button>
         </div>
         <div className="ui-modal-footer-right">
+          <button type="button" className="btn-ghost" onClick={previewMorning}>
+            预览
+          </button>
           <button type="button" className="btn-ghost" onClick={onClose}>
             取消
           </button>
