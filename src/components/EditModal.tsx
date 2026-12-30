@@ -239,7 +239,10 @@ export default function EditModal({ tx, onClose, inbox, onDelete, hideCategory, 
   const isHabitMode = !inbox && repeatKind !== "none";
   const showCategory = !inbox && !hideCategory;
   const showNextToggle =
-    !isHabitMode && !!fromNext && !(tx.category === "next_action" && tx.parent_id === null);
+    !isHabitMode &&
+    tx.status !== "completed" &&
+    !!fromNext &&
+    !(tx.category === "next_action" && tx.parent_id === null);
 
   return (
     <Modal title={inbox ? "编辑灵感" : isHabitMode ? "编辑事务（转为习惯）" : "编辑事务"} onClose={onClose} closeOnEsc={!confirmSubtree}>

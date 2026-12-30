@@ -659,6 +659,22 @@ body {
 .project-node.done > .proj-top .tx-title { color: var(--text-faint); text-decoration: line-through; }
 .project-node.done .tx-title { text-decoration: none; color: inherit; }
 .project-node.done .tx-child.done .tx-title { color: var(--text-faint); text-decoration: line-through; }
+/* 1.7.2：Project 父项无勾选框，在折叠箭头旁用 8px 语义圆点呈现 p2–p5 优先级（p1/已完成隐藏） */
+.proj-pri-dot {
+  width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
+  background: var(--pri-color);
+  opacity: 0.72;
+  transition: opacity var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+.proj-pri-dot.pri-2 { --pri-color: var(--pri-2); --pri-glow: var(--pri-2-soft); }
+.proj-pri-dot.pri-3 { --pri-color: var(--pri-3); --pri-glow: var(--pri-3-soft); }
+.proj-pri-dot.pri-4 { --pri-color: var(--pri-4); --pri-glow: var(--pri-4-soft); }
+.proj-pri-dot.pri-5 { --pri-color: var(--pri-5); --pri-glow: var(--pri-5-soft); }
+.project-node:hover > .proj-top .proj-pri-dot,
+.project-node:focus-visible > .proj-top .proj-pri-dot {
+  opacity: 1;
+  box-shadow: 0 0 0 3px var(--pri-glow);
+}
 .tx-children {
   list-style: none; margin: var(--row-gap) 0 2px 14px; padding: 2px 2px 2px 12px;
   display: flex; flex-direction: column; gap: var(--row-gap);
@@ -695,6 +711,27 @@ body {
   line-height: 22px; padding: 2px 0; outline: none;
 }
 .tx-inline-add-input::placeholder { color: var(--text-faint); font-size: var(--fs-xs); }
+.tx-child-completed-group {
+  display: flex; flex-direction: column; gap: var(--row-gap);
+  list-style: none; margin: 0; padding: 0;
+}
+.tx-completed-toggle {
+  display: inline-flex; align-items: center; gap: 6px; width: 100%;
+  background: transparent; border: 1px solid transparent; border-radius: var(--radius-row);
+  color: var(--text-muted); font-family: inherit; font-size: var(--fs-xs); font-weight: 500;
+  line-height: 18px; padding: 6px 10px; cursor: pointer; text-align: left;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+.tx-completed-toggle:hover {
+  background: var(--bg-hover); color: var(--text); border-color: var(--border-subtle);
+}
+.tx-completed-toggle:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.tx-completed-toggle .tx-caret-icon { color: var(--text-faint); flex-shrink: 0; }
+.tx-completed-toggle:hover .tx-caret-icon { color: var(--text-muted); }
+.tx-children-completed {
+  list-style: none; margin: 0; padding: 0;
+  display: flex; flex-direction: column; gap: var(--row-gap);
+}
 .child-add {
   margin-top: 10px; display: flex; flex-direction: column; gap: var(--space-2);
   background: var(--bg-dock); border: 1px dashed var(--border);
@@ -931,6 +968,7 @@ body {
 }
 
 .tx-item.done, .tx-child.done { opacity: .55; }
+.tx-child.done:not(.sel-clickable) { cursor: default; }
 .tx-item.done .tx-title, .tx-child.done .tx-title { color: var(--text-faint); text-decoration: line-through; }
 
 /* 1.7.0：圆环优先级——仅直接子代勾选圆环着色，避免父 Project 悬停/优先级外泄到子项；
@@ -3712,7 +3750,7 @@ body.dragging-active .dropdown-menu {
   .ui-icon-btn, .ui-seg-item, .tx-caret-icon, .tx-actions > *,
   .nav-item, .sidebar-tree, .win-btn, .modal-close,
   .btn-primary, .btn-ghost, .btn-secondary, .btn-danger, .btn-danger-ghost,
-  .tx-item, .project-node > .proj-top, .tx-child, .habit-row,
+  .tx-item, .project-node > .proj-top, .proj-pri-dot, .tx-child, .tx-completed-toggle, .habit-row,
   .focus-row, .focus-pin-btn, .focus-close-btn, .focus-row-remove,
   .next-slot-main, .next-mini-card, .switch, .switch::after { transition-duration: 0.01ms; }
   /* 降低动效偏好下保留柔和淡入淡出，避免粗暴清零所有状态反馈 */

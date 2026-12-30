@@ -5,6 +5,7 @@ import {
   sourceText,
   canDeferToTomorrow,
   deferToTomorrowPatch,
+  partitionProjectChildren,
   collectCompletedProjectArchiveIds,
   mergeSnapshotsForRestore,
   nextTogglePatch,
@@ -170,6 +171,36 @@ describe("canDeferToTomorrow / deferToTomorrowPatch (1.7.2)", () => {
     });
     expect("show_in_next" in patch).toBe(false);
     expect("reminder_time" in patch).toBe(false);
+  });
+});
+
+describe("partitionProjectChildren (1.7.2 已完成子事务收纳)", () => {
+  it("空列表返回空 pending 与 completed", () => {
+    expect(partitionProjectChildren([])).toEqual({ pending: [], completed: [] });
+  });
+
+  it("全未完成 / 全已完成分别归入对应分组", () => {
+    const p1 = mk({ id: 1, status: "active" });
+    const p2 = mk({ id: 2, status: "active" });
+    const c1 = mk({ id: 3, status: "completed" });
+    const c2 = mk({ id: 4, status: "completed" });
+    expect(partitionProjectChildren([p1, p2])).toEqual({ pending: [p1, p2], completed: [] });
+    expect(partitionProjectChildren([c1, c2])).toEqual({ pending: [], completed: [c1, c2] });
+  });
+
+  it("混合状态保持各自原有顺序且不修改原输入数组", () => {
+    const items = [
+      mk({ id: 10, status: "completed" }),
+      mk({ id: 20, status: "active" }),
+      mk({ id: 30, status: "completed" }),
+      mk({ id: 40, status: "active" }),
+      mk({ id: 50, status: "completed" }),
+    ];
+    const snapshot = items.map((t) => t.id);
+    const { pending, completed } = partitionProjectChildren(items);
+    expect(pending.map((t) => t.id)).toEqual([20, 40]);
+    expect(completed.map((t) => t.id)).toEqual([10, 30, 50]);
+    expect(items.map((t) => t.id)).toEqual(snapshot);
   });
 });
 

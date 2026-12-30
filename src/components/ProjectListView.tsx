@@ -17,7 +17,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useTxStore } from "../store/useTxStore";
 import { ROW_ANIMATE, ROW_EXIT, ROW_INITIAL, ROW_TRANSITION, UI_EASE } from "../utils/motion";
 import type { Transaction } from "../types/transaction";
-import { byOrder, byPriority, byTime, byCompletion, CAT_MAP } from "../types/transaction";
+import { byOrder, byPriority, byTime, CAT_MAP } from "../types/transaction";
 import EditModal from "./EditModal";
 import AddModal from "./AddModal";
 import { useListDrag } from "../hooks/useListDrag";
@@ -37,6 +37,7 @@ import BatchBar from "./common/BatchBar";
 import { useListActions } from "../hooks/useListActions";
 import {
   childrenOf as svcChildrenOf,
+  partitionProjectChildren,
   parentDoneRatioOf,
   collectSubtreeIds,
   collectCompletedProjectArchiveIds,
@@ -68,6 +69,8 @@ export default function ProjectListView() {
   const [childSortFor, setChildSortFor] = useState<number | null>(null);
   // 0.1.16：子事务折叠——记录已展开的父事务 id（默认空 = 全部收起）
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
+  // 1.7.2：已完成子事务收纳——记录已展开「已完成 N 项」的父事务 id（默认空 = 全部收起，仅存内存态）
+  const [expandedCompleted, setExpandedCompleted] = useState<Set<number>>(new Set());
   const childSortRef = useRef<HTMLDivElement>(null);
   const { dragId, overIdx, overHalf, dragPos, startDrag, consumeJustDragged } = useListDrag();
   // 0.1.16：备注展开/收起（全局落在外自动收起）
@@ -156,13 +159,19 @@ export default function ProjectListView() {
   );
   const projectsOrdered = useMemo(() => [...projects].sort(byOrder), [projects]);
 
-  // 0.1.20：选择状态收敛到 useSelection hook（操作对象含父事务及其子事务）
+  // 0.1.20：选择状态收敛到 useSelection hook（操作对象含父事务及其子事务）；
+  // 1.7.2：排除仍收起在「已完成 N 项」分组内的已完成子项，避免全选误操作不可见记录。
   const allProjectItems = useMemo(
     () => [
       ...projectsOrdered,
-      ...projectsOrdered.flatMap((p) => active.filter((t) => t.parent_id === p.id)),
+      ...projectsOrdered.flatMap((p) => {
+        const showCompleted = expanded.has(p.id) && expandedCompleted.has(p.id);
+        return active.filter(
+          (t) => t.parent_id === p.id && (t.status !== "completed" || showCompleted),
+        );
+      }),
     ],
-    [projectsOrdered, active],
+    [projectsOrdered, active, expanded, expandedCompleted],
   );
   const {
     selMode,
@@ -206,15 +215,15 @@ export default function ProjectListView() {
   // 父事务完成度：路由到 transactionService.parentDoneRatioOf（单一真相源，C6）。
   const parentDoneRatio = (p: Transaction) => parentDoneRatioOf(p, active);
 
-  // 0.1.13：对某个父事务的子事务单独排序（按优先度 / 时间 / 完成情况），复用 reorder 写回 order_index
-  async function sortChildren(pid: number, mode: "priority" | "time" | "completion") {
+  // 0.1.13：对某个父事务的子事务单独排序（按优先度 / 时间），复用 reorder 写回 order_index
+  // 1.7.2：已完成子项已自动收纳到末尾独立分组，不再提供「按完成情况」排序
+  async function sortChildren(pid: number, mode: "priority" | "time") {
     const kids = childrenOf(pid);
     if (kids.length <= 1) {
       setChildSortFor(null);
       return;
     }
-    const comparator =
-      mode === "priority" ? byPriority : mode === "completion" ? byCompletion : byTime;
+    const comparator = mode === "priority" ? byPriority : byTime;
     const sorted = [...kids].sort(comparator);
     await reorder(sorted.map((k) => k.id));
     setChildSortFor(null);
@@ -226,6 +235,16 @@ export default function ProjectListView() {
   // 0.1.16：切换某个父事务的子列表展开/收起
   function toggleExpand(id: number) {
     setExpanded((prev) => {
+      const n = new Set(prev);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  }
+
+  // 1.7.2：切换某个父事务下「已完成 N 项」分组的展开/收起（纯界面内存态）
+  function toggleCompletedExpand(id: number) {
+    setExpandedCompleted((prev) => {
       const n = new Set(prev);
       if (n.has(id)) n.delete(id);
       else n.add(id);
@@ -254,7 +273,19 @@ export default function ProjectListView() {
       return mergeSnapshotsForRestore(groups);
     },
     filterMovable: (ids) => {
-      return { movable: ids, blocked: [] };
+      const movable: number[] = [];
+      const blocked: number[] = [];
+      for (const id of ids) {
+        const tx = active.find((t) => t.id === id);
+        if (tx?.status === "completed") blocked.push(id);
+        else movable.push(id);
+      }
+      return { movable, blocked };
+    },
+    onMoved: (blocked) => {
+      if (blocked.length > 0) {
+        showToast(`已完成事务无法移动（已跳过 ${blocked.length} 项）`);
+      }
     },
   });
   const { cleanCompleted, batchDelete, moveTo, cleanCount } = listActions;
@@ -404,6 +435,10 @@ export default function ProjectListView() {
         <AnimatePresence initial={false}>
         {projectsOrdered.map((p) => {
           const kids = childrenOf(p.id);
+          const { pending: pendingKids, completed: completedKids } = partitionProjectChildren(kids);
+          const pendingIds = pendingKids.map((k) => k.id);
+          const completedIds = completedKids.map((k) => k.id);
+          const isCompletedExpanded = expandedCompleted.has(p.id);
           // 0.1.13：父事务完成态由子事务派生——全部子事务完成则父项视为完成，
           // 不再提供手动复选框（无子事务时保留手动复选框）。
           const allDone = kids.length > 0 && kids.every((k) => k.status === "completed");
@@ -413,6 +448,114 @@ export default function ProjectListView() {
             (parentDone ? " done" : "") +
             (p.priority != null ? ` pri-row-${p.priority}` : "");
           const isExpanded = expanded.has(p.id);
+          const renderChildRow = (c: Transaction) => {
+            const isDone = c.status === "completed";
+            const cClass =
+              "tx-child" +
+              (isDone ? " done" : "") +
+              (c.priority != null ? ` pri-row-${c.priority}` : "");
+            return (
+              <TxRow
+                key={c.id}
+                tx={c}
+                motionLayout={dragId == null ? "position" : false}
+                className={
+                  cClass + " draggable-row" +
+                  (selMode ? " sel-clickable" : "") +
+                  (dragId === c.id ? " dragging" : "") +
+                  (overIdx === c.id && dragId !== c.id
+                    ? ` drag-over ${overHalf === "bottom" ? "drag-over-bottom" : "drag-over-top"}`
+                    : "") +
+                  (selMode && selected.has(c.id) ? " selected" : "")
+                }
+                rowProps={{
+                  "data-drag-idx": c.id,
+                  "data-tx-row-body": "",
+                  tabIndex: 0,
+                  role: "button",
+                  "aria-label": c.title,
+                  title: selMode
+                    ? "点击整行选中/取消"
+                    : isDone
+                      ? "已完成（只读，可删除或 Ctrl+点击多选）"
+                      : "单击编辑，长按拖拽，Ctrl+点击多选",
+                  onPointerDown: (e) => {
+                    e.stopPropagation();
+                    if (selMode) return;
+                    // 未完成子项仅在 pending 区间内拖拽，避免落入已完成收纳区；重排时保留 completed 在末尾。
+                    startDrag(
+                      e,
+                      c.id,
+                      pendingIds,
+                      (nextPending) => reorder([...nextPending, ...completedIds]),
+                      {
+                        allowCrossCat: true,
+                        onCatTarget: childCatTarget,
+                        allowReparent: true,
+                        onReparent: childReparent,
+                        excludeParentId: c.parent_id ?? undefined,
+                        disabled: isDone,
+                        onDisabledPress: () => showToast("已完成事务无法拖拽"),
+                        onTrash: handleTrash,
+                        onNext: handleShowInNext,
+                      },
+                    );
+                  },
+                  onClick: (e) => {
+                    e.stopPropagation();
+                    if (consumeJustDragged()) return;
+                    if ((e.ctrlKey || e.metaKey) && !selMode) {
+                      e.preventDefault();
+                      setSelMode(true);
+                      setSelected(new Set([c.id]));
+                      return;
+                    }
+                    if (selMode) {
+                      toggleSel(c.id);
+                      return;
+                    }
+                    if ((e.target as HTMLElement).closest("button, input, textarea, select, a, label, [data-note-id]")) {
+                      return;
+                    }
+                    if (isDone) return;
+                    setEditingChild(true);
+                    setEditing(c);
+                  },
+                  onKeyDown: (e) => {
+                    if (e.target !== e.currentTarget) return;
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (selMode) toggleSel(c.id);
+                      else if (!isDone) {
+                        setEditingChild(true);
+                        setEditing(c);
+                      }
+                    }
+                  },
+                }}
+                gutter={selMode ? "sel" : "done"}
+                selected={selected.has(c.id)}
+                onToggleSelect={() => toggleSel(c.id)}
+                done={isDone}
+                doneDisabled={isDone}
+                onToggleDone={() => {
+                  toggleComplete(c.id);
+                }}
+                showMeta={true}
+                expandedNoteId={expandedNoteId}
+                setExpandedNoteId={setExpandedNoteId}
+                actions={
+                  !selMode ? (
+                    <div className="tx-actions">
+                      {!isDone && <NextToggleButton t={c} iconOnly />}
+                      {isDone && <DeleteButton t={c} />}
+                    </div>
+                  ) : null
+                }
+              />
+            );
+          };
           return (
             <motion.li
               key={p.id}
@@ -494,23 +637,33 @@ export default function ProjectListView() {
                   expandedNoteId={expandedNoteId}
                   setExpandedNoteId={setExpandedNoteId}
                   leadingSlot={
-                    <button
-                      type="button"
-                      className="tx-caret"
-                      aria-label={isExpanded ? "收起子事务" : "展开子事务"}
-                      aria-expanded={isExpanded}
-                      title={isExpanded ? "收起子事务" : "展开子事务"}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleExpand(p.id);
-                      }}
-                    >
-                      <Icon
-                        name="chevron"
-                        size={14}
-                        className={isExpanded ? "tx-caret-icon expanded" : "tx-caret-icon"}
-                      />
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        className="tx-caret"
+                        aria-label={isExpanded ? "收起子事务" : "展开子事务"}
+                        aria-expanded={isExpanded}
+                        title={isExpanded ? "收起子事务" : "展开子事务"}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleExpand(p.id);
+                        }}
+                      >
+                        <Icon
+                          name="chevron"
+                          size={14}
+                          className={isExpanded ? "tx-caret-icon expanded" : "tx-caret-icon"}
+                        />
+                      </button>
+                      {!parentDone && p.priority != null && p.priority >= 2 && (
+                        <span
+                          className={`proj-pri-dot pri-${p.priority}`}
+                          title={`优先级 P${p.priority}`}
+                          aria-label={`优先级 P${p.priority}`}
+                          role="img"
+                        />
+                      )}
+                    </>
                   }
                   trailingSlot={
                     kids.length > 0 ? (() => {
@@ -570,13 +723,6 @@ export default function ProjectListView() {
                             >
                               按时间
                             </button>
-                            <button
-                              type="button"
-                              className="dropdown-item"
-                              onClick={(e) => { e.stopPropagation(); sortChildren(p.id, "completion"); }}
-                            >
-                              按完成情况
-                            </button>
                           </div>
                         )}
                       </div>
@@ -607,101 +753,7 @@ export default function ProjectListView() {
                   transition={{ duration: 0.15, ease: UI_EASE }}
                 >
                   <AnimatePresence initial={false}>
-                  {kids.map((c) => {
-                    const cClass =
-                      "tx-child" +
-                      (c.status === "completed" ? " done" : "") +
-                      (c.priority != null ? ` pri-row-${c.priority}` : "");
-                    return (
-                      <TxRow
-                        key={c.id}
-                        tx={c}
-                        motionLayout={dragId == null ? "position" : false}
-                        className={
-                          cClass + " draggable-row" +
-                          (selMode ? " sel-clickable" : "") +
-                          (dragId === c.id ? " dragging" : "") +
-                          (overIdx === c.id && dragId !== c.id
-                            ? ` drag-over ${overHalf === "bottom" ? "drag-over-bottom" : "drag-over-top"}`
-                            : "") +
-                          (selMode && selected.has(c.id) ? " selected" : "")
-                        }
-                        rowProps={{
-                          "data-drag-idx": c.id,
-                          "data-tx-row-body": "",
-                          tabIndex: 0,
-                          role: "button",
-                          "aria-label": c.title,
-                          title: selMode ? "点击整行选中/取消" : "单击编辑，长按拖拽，Ctrl+点击多选",
-                          onPointerDown: (e) => {
-                            e.stopPropagation();
-                            if (selMode) return;
-                            startDrag(e, c.id, kids.map((k) => k.id), reorder, {
-                              allowCrossCat: true,
-                              onCatTarget: childCatTarget,
-                              allowReparent: true,
-                              onReparent: childReparent,
-                              excludeParentId: c.parent_id ?? undefined,
-                              disabled: c.status === "completed",
-                              onDisabledPress: () => showToast("已完成事务无法拖拽"),
-                              onTrash: handleTrash,
-                              onNext: handleShowInNext,
-                            });
-                          },
-                          onClick: (e) => {
-                            e.stopPropagation();
-                            if (consumeJustDragged()) return;
-                            if ((e.ctrlKey || e.metaKey) && !selMode) {
-                              e.preventDefault();
-                              setSelMode(true);
-                              setSelected(new Set([c.id]));
-                              return;
-                            }
-                            if (selMode) {
-                              toggleSel(c.id);
-                              return;
-                            }
-                            if ((e.target as HTMLElement).closest("button, input, textarea, select, a, label, [data-note-id]")) {
-                              return;
-                            }
-                            setEditingChild(true);
-                            setEditing(c);
-                          },
-                          onKeyDown: (e) => {
-                            if (e.target !== e.currentTarget) return;
-                            if (e.key === "Enter") {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              if (selMode) toggleSel(c.id);
-                              else {
-                                setEditingChild(true);
-                                setEditing(c);
-                              }
-                            }
-                          },
-                        }}
-                        gutter={selMode ? "sel" : "done"}
-                        selected={selected.has(c.id)}
-                        onToggleSelect={() => toggleSel(c.id)}
-                        done={c.status === "completed"}
-                        doneDisabled={c.status === "completed"}
-                        onToggleDone={() => {
-                          toggleComplete(c.id);
-                        }}
-                        showMeta={true}
-                        expandedNoteId={expandedNoteId}
-                        setExpandedNoteId={setExpandedNoteId}
-                        actions={
-                          !selMode ? (
-                            <div className="tx-actions">
-                              <NextToggleButton t={c} iconOnly />
-                              {c.status === "completed" && <DeleteButton t={c} />}
-                            </div>
-                          ) : null
-                        }
-                      />
-                    );
-                  })}
+                  {pendingKids.map(renderChildRow)}
                   </AnimatePresence>
                   {inlineAddFor === p.id && (
                     <li
@@ -736,6 +788,43 @@ export default function ProjectListView() {
                           }
                         }}
                       />
+                    </li>
+                  )}
+                  {completedKids.length > 0 && (
+                    <li className="tx-child-completed-group">
+                      <button
+                        type="button"
+                        className="tx-completed-toggle"
+                        aria-expanded={isCompletedExpanded}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleCompletedExpand(p.id);
+                        }}
+                      >
+                        <Icon
+                          name="chevron"
+                          size={12}
+                          className={isCompletedExpanded ? "tx-caret-icon expanded" : "tx-caret-icon"}
+                        />
+                        <span>已完成 {completedKids.length} 项</span>
+                      </button>
+                      <AnimatePresence initial={false}>
+                        {isCompletedExpanded && (
+                          <motion.ul
+                            key={`completed-${p.id}`}
+                            className="tx-children-completed"
+                            initial={{ opacity: 0, height: 0, overflow: "hidden" }}
+                            animate={{ opacity: 1, height: "auto", transitionEnd: { overflow: "visible" } }}
+                            exit={{ opacity: 0, height: 0, overflow: "hidden" }}
+                            transition={{ duration: 0.15, ease: UI_EASE }}
+                          >
+                            <AnimatePresence initial={false}>
+                              {completedKids.map(renderChildRow)}
+                            </AnimatePresence>
+                          </motion.ul>
+                        )}
+                      </AnimatePresence>
                     </li>
                   )}
                 </motion.ul>

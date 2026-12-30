@@ -75,6 +75,21 @@ export function childrenOf(items: Transaction[], pid: number): Transaction[] {
   return items.filter((t) => t.parent_id === pid).sort(byOrder);
 }
 
+// 1.7.2：把已排序的 Project 子事务拆分为未完成与已完成两组（保持各自原有顺序，不改原数组），
+// 供 Project 视图将已完成子事务收纳到末尾摘要行。
+export function partitionProjectChildren(children: readonly Transaction[]): {
+  pending: Transaction[];
+  completed: Transaction[];
+} {
+  const pending: Transaction[] = [];
+  const completed: Transaction[] = [];
+  for (const child of children) {
+    if (child.status === "completed") completed.push(child);
+    else pending.push(child);
+  }
+  return { pending, completed };
+}
+
 // 收集 rootId 的全部后代 id（向下，任意层级），不含 root 自身（B5：store 删除/彻底删除时在
 // 本地缓存里移除整棵子树用；DB 级联已由后端 adapter 承担，store 不再重写遍历算法）。
 export function collectSubtreeIds(items: Transaction[], rootId: number): number[] {
