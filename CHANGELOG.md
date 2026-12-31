@@ -4,6 +4,47 @@
 
 ---
 
+## 1.7.2（2026-12-31）
+
+本次为 **Next Actions 快捷推迟到明天、Project 已完成子事务自动收纳与父项优先级圆点显示**：在 `Next Actions` 悬停未逾期「今日」标签可一键推迟到明天（移回未分配并支持 5 秒撤销）；`Projects` 视图将已完成子事务默认收纳为末尾一行摘要并收口只读边界，同时补齐父项 `P2`–`P5` 语义优先级圆点；顺带修复月末 `tomorrow` 日期进位与逾期相对期限文案错误。零数据库迁移，兼容既有全部数据与业务流程。
+
+### 新功能
+- **Next Actions 悬停「推迟到明天」（`src/services/transactionService.ts`、`src/components/TxRow.tsx`、`src/components/NextView.tsx`、`src/styles/index.css`）**：
+  - 仅在 `Next Actions` 视图中，非习惯、未完成、未处于多选/拖拽态且时间要求为未逾期「今日」的事务，悬停期限标签本体时原地变为「推迟到明天」按钮。
+  - 原生 `next_action` 与 `show_in_next` 外来项统一处理：`deadline_type` 设为 `tomorrow` 并写入明天锚点日，`time_slot` 重置为 `none`，若在「最小启动」中则一并移出；保留 `show_in_next`、`reminder_time` 与列表/标题/侧栏计数可见性。
+  - 弹出 5 秒「已推迟到明天 · 撤销」Toast，撤销时完整还原原 `deadline_type`、`deadline_date`（含空锚点清空）、`time_slot` 与「最小启动」清单状态。
+- **Project 已完成子事务自动收纳（`src/services/transactionService.ts`、`src/components/ProjectListView.tsx`、`src/styles/index.css`）**：
+  - 新增纯函数 `partitionProjectChildren`；展开任一 Project 且存在已完成子事务时，默认将其收纳到子列表末尾一行「已完成 N 项」（纯内存态，不写 `localStorage`、不改 `archived_at`、不合并历史记录），支持点击与 `Enter`/Space 展开/收起。
+  - 固定渲染顺序：未完成子事务 → 行内添加输入框（激活时） → 「已完成 N 项」折叠行 → 展开后的已完成明细；拖拽未完成子项限定在待办区间并保持已完成项位于末尾。
+  - 进度条（`doneKids/kids.length`）、历史记录、月度树统计与全部完成时的整项目自动归档保持不变。
+- **Project 父项优先级圆点显示（`src/components/ProjectListView.tsx`、`src/styles/index.css`）**：
+  - 针对无勾选框的 Project 父项，在折叠箭头与标题之间补上 `8px` 语义优先级圆点（`.proj-pri-dot`），复用 `--pri-2`～`--pri-5` 与 `--pri-*-soft`（`P1` 与已完成父项隐藏），悬停/聚焦父行提亮并泛淡光晕。
+
+### 优化
+- **已完成子事务只读边界收口（`src/components/ProjectListView.tsx`、`src/components/EditModal.tsx`、`src/styles/index.css`）**：
+  - 已完成子项隐藏「加入 Next」按钮（`EditModal` 的 `showNextToggle` 同步增加 `tx.status !== "completed"` 兜底），禁用单击/`Enter` 打开编辑弹窗（保留备注展开只读查看与单条删除按钮），光标改为默认箭头并更新悬停提示。
+  - 子排序下拉菜单移除已无意义的「按完成情况」选项（保留「按优先度 / 按时间」）。
+  - 多选 `allProjectItems` 排除仍折叠隐藏的已完成子项，避免全选误操作；`filterMovable` 拦截已完成事务移至其他类别并提示跳过数量。
+
+### 修复
+- **月末 `tomorrow` 日期进位与逾期相对期限文案（`src/types/transaction.ts`、`src/utils/txText.ts`、`src/services/txMeta.ts`）**：
+  - 修正 `DEADLINE_SPEC.tomorrow.label` 在月末（含跨年）直接 `getDate() + 1` 产生如 `12.32` 非法日期的问题，改为构造真实次日 `Date`。
+  - `deadlineText` 对已逾期的相对期限改按真实截止锚点日显示 `已逾期（M.D）`，避免误显当前日期。
+- **支持清空 `deadline_date`（`src-tauri/src/commands.rs`、`src/data/repository.ts`、`src/data/memoryRepo.ts`）**：
+  - 为 `update_transaction` 补丁新增 `clear_deadline_date`，确保撤销「推迟到明天」时可完整还原原本无锚点日的旧数据。
+
+### 工程
+- 新增/扩展测试：`src/services/transactionService.test.ts`、`src/services/txMeta.test.ts`、`src/types/transaction.test.ts`、`src/data/memoryRepo.test.ts`。
+- 更新 `GLOSSARY.md` 补充「推迟到明天」与「收纳」领域术语。
+- 版本号同步更新至 `1.7.2`（`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src/App.tsx`、`src-tauri/Cargo.lock`）。
+- 四项自检：`npx tsc --noEmit`、`npm test`（`20/20` 文件，`242/242` 用例）、`npm run build`、`cargo build --manifest-path src-tauri/Cargo.toml` 全部通过。
+
+### 已知限制
+- `归档（Archive）` 工具栏入口继续保持隐藏（`showClean = false`）。
+- `src/components/stats/ForestCard.tsx` 仍保留在仓库内（当前已由 `ForestModal` 承接）。
+
+---
+
 ## 1.7.1（2026-12-29）
 
 本次为 **全站毛玻璃弹窗升级、三类通知弹窗重构与弹窗截断/瞬移修复**：应用内弹窗与浮层统一收口为轻透毛玻璃（方案 A），修复 `.modal` 裁剪时间滚轮等浮层及嵌套模糊透字重影；右下角通知弹窗按场景拆分为三套定制布局（事务紧凑横幅 / 周回顾数字锚点卡 / 时段报刊简卡），修复默认高度闪烁与瞬移问题；每日摘要短句库扩充至 `60` 句，并在「时段分界线」弹窗补齐早时段预览入口。零数据库迁移，兼容既有全部数据与业务流程。
