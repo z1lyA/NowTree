@@ -120,6 +120,36 @@ describe("txMetaItems", () => {
     ]);
   });
 
+  it("已完成的相对期限固化为真实锚点日期 YYYY-MM-DD（不随今天漂移）", () => {
+    const doneToday = mk({
+      status: "completed",
+      deadline_type: "today",
+      deadline_date: "2026-06-10",
+    });
+    expect(txMetaItems(doneToday, {}, now)).toEqual([
+      { kind: "deadline", text: "2026-06-10", overdue: false },
+    ]);
+
+    const doneLegacy = mk({
+      status: "completed",
+      deadline_type: "today",
+      deadline_date: null,
+      created_time: new Date(2026, 5, 8, 9, 0, 0).toISOString(),
+    });
+    expect(txMetaItems(doneLegacy, {}, now)).toEqual([
+      { kind: "deadline", text: "2026-06-08", overdue: false },
+    ]);
+
+    const doneWeek = mk({
+      status: "completed",
+      deadline_type: "week",
+      deadline_date: "2026-06-03",
+    });
+    expect(txMetaItems(doneWeek, {}, now)).toEqual([
+      { kind: "deadline", text: "2026-06-07", overdue: false },
+    ]);
+  });
+
   it("showMeta=false 时隐藏期限与提醒，仍可显示来源", () => {
     const t = mk({ parent_id: 9, deadline_type: "today", reminder_time: "2026-06-15T08:00" });
     expect(txMetaItems(t, { showMeta: false, showSource: true }, now)).toEqual([

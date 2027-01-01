@@ -154,6 +154,44 @@ describe("useTxStore 物理删除、快照撤销、归档与 Project 联动（1.
     expect(after0.next_order_index).toBe(1);
   });
 
+  it("Next 跨栏拖入时段时，time_slot 与 next_order_index 同帧乐观更新（不先置顶）", async () => {
+    await useTxStore.getState().createTx({
+      title: "左栏项",
+      category: "next_action",
+      status: "active",
+      time_slot: "none",
+    });
+    await useTxStore.getState().createTx({
+      title: "早1",
+      category: "next_action",
+      status: "active",
+      time_slot: "morning",
+    });
+    await useTxStore.getState().createTx({
+      title: "早2",
+      category: "next_action",
+      status: "active",
+      time_slot: "morning",
+    });
+    const list = useTxStore.getState().active;
+    const leftTx = list.find((t) => t.title === "左栏项")!;
+    const m1 = list.find((t) => t.title === "早1")!;
+    const m2 = list.find((t) => t.title === "早2")!;
+
+    await useTxStore.getState().reorderNext([leftTx.id, m1.id, m2.id]);
+    // 发起跨栏到 morning 的第 1 位（m1 与 m2 之间）：同步阶段就应已写入新 time_slot 与目标顺序
+    const pending = useTxStore
+      .getState()
+      .reorderNext([m1.id, leftTx.id, m2.id], { id: leftTx.id, time_slot: "morning" });
+
+    const snap = useTxStore.getState().active;
+    expect(snap.find((t) => t.id === leftTx.id)?.time_slot).toBe("morning");
+    expect(snap.find((t) => t.id === m1.id)?.next_order_index).toBe(0);
+    expect(snap.find((t) => t.id === leftTx.id)?.next_order_index).toBe(1);
+    expect(snap.find((t) => t.id === m2.id)?.next_order_index).toBe(2);
+    await pending;
+  });
+
   it("习惯在 Next 拖改时段只影响当次，完成后推进到期并恢复规则默认时段", async () => {
     await useTxStore.getState().createTx({
       title: "夜跑",

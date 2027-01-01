@@ -80,7 +80,11 @@ interface TxStore {
   ) => Promise<void>;
   reorder: (ids: number[]) => Promise<void>;
   // 1.3.0：Next 视图专用排序（写 next_order_index，不覆盖 Project 子任务 order_index）
-  reorderNext: (ids: number[]) => Promise<void>;
+  // 支持可选 slotChange：跨栏拖入时段时与 next_order_index 同帧乐观更新，避免先置顶再瞬移。
+  reorderNext: (
+    ids: number[],
+    slotChange?: { id: number; time_slot: TimeSlot },
+  ) => Promise<void>;
   // 1.1.3 / 1.5.0：拖拽中 UI 态（TrashDrop / NextDrop / FocusDrop 显隐与高亮），由拖拽钩子写入。
   dragActive: boolean;
   dragOnTrash: boolean;
@@ -632,20 +636,50 @@ export const useTxStore = create<TxStore>((set, get) => ({
     }
   },
 
-  reorderNext: async (ids) => {
+  reorderNext: async (ids, slotChange) => {
+    const prevActive = get().active;
+    const prevById = new Map(prevActive.map((t) => [t.id, t]));
+    const orderMap = new Map<number, number>();
+    for (let idx = 0; idx < ids.length; idx++) {
+      orderMap.set(ids[idx], idx);
+    }
+
+    // 同帧乐观合入 time_slot 与 next_order_index，避免跨栏时先按旧序号置顶再跳回目标位置
+    set((s) => ({
+      active: s.active.map((t) => {
+        const nextIdx = orderMap.get(t.id);
+        const slotPatch = slotChange && t.id === slotChange.id ? slotChange.time_slot : undefined;
+        if (nextIdx === undefined && slotPatch === undefined) return t;
+        return {
+          ...t,
+          ...(nextIdx !== undefined ? { next_order_index: nextIdx } : {}),
+          ...(slotPatch !== undefined ? { time_slot: slotPatch } : {}),
+        };
+      }),
+    }));
+
     try {
-      const map = new Map<number, number>();
+      const jobs: Promise<unknown>[] = [];
       for (let idx = 0; idx < ids.length; idx++) {
-        await transactionRepo.update(ids[idx], { next_order_index: idx });
-        map.set(ids[idx], idx);
+        const id = ids[idx];
+        const prev = prevById.get(id);
+        const isSlotTarget = slotChange?.id === id;
+        const orderChanged = prev?.next_order_index !== idx;
+        if (!isSlotTarget && !orderChanged) continue;
+        jobs.push(
+          transactionRepo.update(id, {
+            next_order_index: idx,
+            ...(isSlotTarget ? { time_slot: slotChange!.time_slot } : {}),
+          }),
+        );
       }
-      set((s) => ({
-        active: s.active.map((t) =>
-          map.has(t.id) ? { ...t, next_order_index: map.get(t.id)! } : t,
-        ),
-      }));
+      if (slotChange && !orderMap.has(slotChange.id)) {
+        jobs.push(transactionRepo.update(slotChange.id, { time_slot: slotChange.time_slot }));
+      }
+      await Promise.all(jobs);
     } catch (e) {
-      set({ error: (e as Error).message });
+      set({ active: prevActive, error: (e as Error).message });
+      showToast("排序保存失败，请稍后重试");
     }
   },
 

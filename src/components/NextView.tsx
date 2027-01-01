@@ -672,8 +672,7 @@ export default function NextView({
               }
               global.push(...arr);
             }
-            updateTx(did, { time_slot: dst });
-            reorderNext(global);
+            void reorderNext(global, { id: did, time_slot: dst });
           } else if (h && h === srcSlot) {
             // 同栏内：所见即所得，优先消费 move 阶段当前高亮的预览落点，避免松手瞬间重采样跳行。
             let oId = overIdxRef.current;
