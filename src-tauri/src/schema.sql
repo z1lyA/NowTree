@@ -36,3 +36,24 @@ CREATE INDEX IF NOT EXISTS idx_tx_status_cat     ON transactions(status, categor
 CREATE INDEX IF NOT EXISTS idx_tx_deleted        ON transactions(deleted);
 CREATE INDEX IF NOT EXISTS idx_tx_completed_time ON transactions(completed_time);
 CREATE INDEX IF NOT EXISTS idx_tx_archived_at    ON transactions(archived_at);
+
+-- 1.8.0：Dates -> Countdowns 独立实体表（与 GTD transactions 彻底正交，不参与 Inbox / History / 树生长统计）
+CREATE TABLE IF NOT EXISTS countdowns (
+  id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+  sync_id            TEXT,                                      -- 稳定全局唯一 ID（UUID），预留多端同步
+  title              TEXT    NOT NULL,
+  note               TEXT,
+  target_date        TEXT    NOT NULL,                          -- 公历日期 YYYY-MM-DD
+  mode               TEXT    NOT NULL DEFAULT 'countdown',      -- countdown|countup
+  repeat_type        TEXT    NOT NULL DEFAULT 'none',           -- none|monthly|yearly
+  category           TEXT    NOT NULL DEFAULT 'other',          -- 分类标签 id（默认 birthday|exam|anniversary|other，支持用户自定义）
+  pinned             INTEGER NOT NULL DEFAULT 0,                -- 0/1
+  order_index        INTEGER,                                   -- 同组手动拖拽排序序号
+  remind_days_before INTEGER,                                   -- 02 预留：提前提醒天数（0/1/3/7，NULL 不提醒）
+  remind_time        TEXT,                                      -- 02 预留：提醒本地时刻 HH:mm
+  remind_last_key    TEXT,                                      -- 02 预留：已触发周期锚点键 YYYY-MM-DD
+  created_time       TEXT    NOT NULL,                          -- ISO 8601
+  updated_time       TEXT                                       -- ISO 8601
+);
+
+CREATE INDEX IF NOT EXISTS idx_countdowns_pinned_order ON countdowns(pinned DESC, order_index ASC, id ASC);

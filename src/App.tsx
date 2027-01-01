@@ -8,6 +8,7 @@ import CategoryListView from "./components/CategoryListView";
 import ProjectListView from "./components/ProjectListView";
 import NextView from "./components/NextView";
 import HabitsView from "./components/HabitsView";
+import DatesView from "./components/DatesView";
 import StatsView from "./components/StatsView";
 import { NAV_ICONS, type NavIconKey } from "./components/navIcons";
 import EucalyptusTree from "./components/EucalyptusTree";
@@ -24,6 +25,7 @@ import SettingsModal from "./components/SettingsModal";
 import UpdateModal from "./components/UpdateModal";
 import ConfirmModal from "./components/common/ConfirmModal";
 import { useTxStore } from "./store/useTxStore";
+import { useCountdownStore } from "./store/useCountdownStore";
 import type { TimeSlot } from "./types/transaction";
 import { CATEGORIES, CATEGORY_META } from "./types/transaction";
 import { useToast } from "./hooks/useToast";
@@ -56,7 +58,7 @@ import {
 // inbox → InboxView；project → 专用 ProjectListView（树状）；habits → 习惯视图；next/waiting/someday → 通用列表。
 type ViewKey = NavIconKey;
 
-// 侧边栏导航项：inbox 固定；四类从 CATEGORY_META 派生；第 6 项为习惯，第 7 项为统计。
+// 侧边栏导航项：inbox 固定；四类从 CATEGORY_META 派生；回顾组为 Habits / Dates / Stats。
 const NAV: { key: ViewKey; label: string }[] = [
   { key: "inbox", label: "Inbox" },
   ...CATEGORIES.map((c) => ({
@@ -64,6 +66,7 @@ const NAV: { key: ViewKey; label: string }[] = [
     label: CATEGORY_META[c].navLabel,
   })),
   { key: "habits", label: "Habits" },
+  { key: "dates", label: "Dates" },
   { key: "stats", label: "Stats" },
 ];
 
@@ -99,6 +102,7 @@ export default function App() {
   const loadActive = useTxStore((s) => s.loadActive);
   const loadInbox = useTxStore((s) => s.loadInbox);
   const loadHistory = useTxStore((s) => s.loadHistory);
+  const loadCountdowns = useCountdownStore((s) => s.loadCountdowns);
   const checkReminders = useTxStore((s) => s.checkReminders);
   const rolloverDay = useTxStore((s) => s.rolloverDay);
   const todayKey = useTxStore((s) => s.todayKey);
@@ -139,7 +143,7 @@ export default function App() {
       else if (t.category === "waiting") waiting++;
       else if (t.category === "someday") someday++;
     }
-    return { inbox: inbox.length, next, project, waiting, someday, habits, stats: 0 };
+    return { inbox: inbox.length, next, project, waiting, someday, habits, dates: 0, stats: 0 };
   }, [inbox.length, active, todayKey]);
 
   // 0.1.19：toast / 主题 / 提醒扫描 / 跨零点自动更新 抽离为独立 hook，降低 App 体积。
@@ -164,12 +168,13 @@ export default function App() {
       await loadActive();
       await loadInbox();
       await loadHistory();
+      await loadCountdowns();
       if (!cancelled) setDataReady(true);
     })();
     return () => {
       cancelled = true;
     };
-  }, [loadActive, loadInbox, loadHistory]);
+  }, [loadActive, loadInbox, loadHistory, loadCountdowns]);
 
   // 1.1.5：右下角提醒窗口的回写 / 跳转（两窗口通过事件协作）。
   //   nowtree:data-changed   —— 弹窗里「完成 / 稍后」已写库，主窗口刷新列表；
@@ -278,6 +283,7 @@ export default function App() {
     loadActive,
     loadInbox,
     loadHistory,
+    loadCountdowns,
     isDev,
     setDataOpen,
     // 1.1.0：关闭确认弹出前先收起其他覆盖层，确保关闭确认始终置顶
@@ -317,7 +323,8 @@ export default function App() {
         "4": "waiting",
         "5": "someday",
         "6": "habits",
-        "7": "stats",
+        "7": "dates",
+        "8": "stats",
       };
       const v = map[e.key];
       if (v) {
@@ -409,7 +416,9 @@ export default function App() {
             >
               {NAV_ICONS[n.key]}
               <span>{n.label}</span>
-              {n.key !== "stats" && <span className="nav-count">{navCounts[n.key]}</span>}
+              {n.key !== "stats" && n.key !== "dates" && (
+                <span className="nav-count">{navCounts[n.key]}</span>
+              )}
             </a>
             </Fragment>
           ))}
@@ -575,6 +584,7 @@ export default function App() {
             {view === "waiting" && <CategoryListView category="waiting" />}
             {view === "someday" && <CategoryListView category="someday" />}
             {view === "habits" && <HabitsView />}
+            {view === "dates" && <DatesView />}
             {view === "stats" && <StatsView treeMonthRequest={treeMonthRequest} />}
           </motion.div>
         </main>
@@ -625,7 +635,7 @@ export default function App() {
             message={
               <div className="close-confirm">
                 <p className="close-confirm-tip">
-                  此操作将<strong>永久删除所有事务</strong>，包括 Inbox、Next Actions、Projects、Waiting、Someday 和历史记录中的内容。
+                  此操作将<strong>永久删除所有事务以及所有倒数日</strong>，包括 Inbox、Next Actions、Projects、Waiting、Someday、历史记录和 Dates 中的内容。
                 </p>
                 <p className="muted close-confirm-tip">
                   删除后无法恢复；若还需要保留记录，请先导出备份。
@@ -653,7 +663,15 @@ export default function App() {
                     : shell.importMeta.latest_updated
                       ? `最新记录时间为 ${new Date(shell.importMeta.latest_updated).toLocaleString("zh-CN")}（旧版无备份日期）`
                       : "日期未知"}
-                  ，含 <strong>{shell.importMeta.count}</strong> 条事务。
+                  ，含 <strong>{shell.importMeta.count}</strong> 条事务
+                  {shell.importMeta.countdown_count != null ? (
+                    <>
+                      、<strong>{shell.importMeta.countdown_count}</strong> 条倒数日
+                    </>
+                  ) : (
+                    <>（旧版备份不含倒数日，当前倒数日将保留）</>
+                  )}
+                  。
                 </p>
                 <p className="muted close-confirm-tip">
                   导入将以备份内容<strong>覆盖当前全部数据</strong>，且不可撤销。

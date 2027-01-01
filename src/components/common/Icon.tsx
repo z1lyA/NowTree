@@ -25,7 +25,9 @@ export type IconName =
   | "check"
   | "convert" // 批量转换（循环箭头）
   | "select" // 多选
-  | "search"; // 搜索
+  | "search" // 搜索
+  | "pin" // 置顶
+  | "tag"; // 分类标签
 
 const PATHS: Record<IconName, ReactNode> = {
   deadline: (
@@ -88,6 +90,13 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <circle cx="11" cy="11" r="7" />
       <path d="M20 20l-3.5-3.5" />
+    </>
+  ),
+  pin: <path d="M9 4h6l-1 6 3 3H7l3-3-1-6zM12 13v7" />,
+  tag: (
+    <>
+      <path d="M20.5 13.5l-7 7a2 2 0 01-2.8 0L3 12.8V4h8.8l8.7 8.7a2 2 0 010 2.8z" />
+      <circle cx="8" cy="8.5" r="1.2" />
     </>
   ),
 };

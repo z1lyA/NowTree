@@ -650,15 +650,23 @@ pub fn convert_inbox(
     get_by_id(&conn, id)
 }
 
-// 清空所有数据：物理删除全部事务，回到空库（卸载前清理或重置用）。
-// 0.2.0：两步确认由前端负责，后端只执行删除。
+// 清空所有数据：物理删除全部事务与倒数日，回到空库（卸载前清理或重置用）。
+// 0.2.0：两步确认由前端负责，后端只执行删除；1.8.0 起同步清空独立 countdowns 表。
 #[tauri::command]
 pub fn reset_all_data(state: State<Db>) -> Result<(), String> {
     let conn = state.0.lock().unwrap_or_else(|e| e.into_inner());
-    conn.execute("DELETE FROM transactions", [])
-        .map_err(|e| e.to_string())?;
+    conn.execute_batch("BEGIN IMMEDIATE;").map_err(|e| e.to_string())?;
+    if let Err(e) = conn.execute("DELETE FROM transactions", []) {
+        let _ = conn.execute_batch("ROLLBACK");
+        return Err(e.to_string());
+    }
+    if let Err(e) = conn.execute("DELETE FROM countdowns", []) {
+        let _ = conn.execute_batch("ROLLBACK");
+        return Err(e.to_string());
+    }
     // 重置自增序列（若存在），让新记录 id 从 1 开始。
-    let _ = conn.execute("DELETE FROM sqlite_sequence WHERE name = 'transactions'", []);
+    let _ = conn.execute("DELETE FROM sqlite_sequence WHERE name IN ('transactions', 'countdowns')", []);
+    conn.execute_batch("COMMIT").map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -695,12 +703,14 @@ pub struct ImportRow {
     pub converted_at: Option<String>, // 1.4.0（旧备份缺省为 None）
 }
 
-// 导入文件信封：0.2.0 起导出为 { exported_at, transactions }，便于导入时显示真实备份日期。
-// 旧版纯数组备份无信封，读取时回退到「最新记录的 updated_time」。
+// 导入文件信封：0.2.0 起导出为 { exported_at, transactions }；1.8.0 起追加可选 countdowns 数组。
+// 旧版纯数组备份无信封，读取时回退到「最新记录的 updated_time」，且不碰现有倒数日。
 #[derive(Debug, Deserialize)]
 pub struct BackupEnvelope {
     pub exported_at: Option<String>,
     pub transactions: Vec<ImportRow>,
+    #[serde(default)]
+    pub countdowns: Option<Vec<crate::countdowns::ImportCountdownRow>>,
 }
 
 // 读取备份元信息（供前端确认弹窗显示「哪天备份 / 多少条」）。
@@ -709,10 +719,11 @@ pub struct BackupMeta {
     pub path: String,
     pub exported_at: Option<String>,
     pub count: usize,
+    pub countdown_count: Option<usize>,
     pub latest_updated: Option<String>,
 }
 
-// 导出：把所有事务（含已软删除）序列化为 JSON，经系统「保存文件」对话框写出。
+// 导出：把所有事务（含已软删除）与全部倒数日序列化为 JSON，经系统「保存文件」对话框写出。
 // 返回 "ok" / "cancelled"（用户取消）。
 #[tauri::command]
 pub fn export_data(app: tauri::AppHandle, state: State<Db>) -> Result<String, String> {
@@ -729,14 +740,18 @@ pub fn export_data(app: tauri::AppHandle, state: State<Db>) -> Result<String, St
     for r in rows {
         out.push(r.map_err(|e| e.to_string())?);
     }
-    // query_map 的迭代器与 stmt 仍借用 conn，需先释放 stmt 再释放 conn
+    // query_map 的迭代器与 stmt 仍借用 conn，需先释放 stmt 再继续查询/释放 conn
     drop(stmt);
+    let countdowns = crate::countdowns::list_all_in_conn(&conn)?;
     drop(conn);
 
-    // 0.2.0：导出包成信封 { exported_at, transactions }，exported_at 为真实备份时间（本地时区），
-    // 而非各记录里最新的 updated_time；文件名默认带日期，便于区分多次备份。
+    // 0.2.0：导出包成信封；1.8.0：追加 countdowns，兼容旧版导入器（反序列化会忽略未知字段）。
     let exported_at = chrono::Local::now().to_rfc3339();
-    let envelope = serde_json::json!({ "exported_at": exported_at, "transactions": out });
+    let envelope = serde_json::json!({
+        "exported_at": exported_at,
+        "transactions": out,
+        "countdowns": countdowns
+    });
     let json = serde_json::to_string_pretty(&envelope).map_err(|e| e.to_string())?;
     let date = chrono::Local::now().format("%Y-%m-%d").to_string();
     let path = app
@@ -756,12 +771,22 @@ pub fn export_data(app: tauri::AppHandle, state: State<Db>) -> Result<String, St
     }
 }
 
-// 解析导入内容：优先信封 { exported_at, transactions }，失败回退旧版纯数组。
-fn parse_import_rows(content: &str) -> Result<Vec<ImportRow>, String> {
+// 解析导入内容：优先信封 { exported_at, transactions, countdowns? }，失败回退旧版纯数组。
+fn parse_backup_payload(
+    content: &str,
+) -> Result<
+    (
+        Option<String>,
+        Vec<ImportRow>,
+        Option<Vec<crate::countdowns::ImportCountdownRow>>,
+    ),
+    String,
+> {
     if let Ok(env) = serde_json::from_str::<BackupEnvelope>(content) {
-        return Ok(env.transactions);
+        return Ok((env.exported_at, env.transactions, env.countdowns));
     }
-    serde_json::from_str::<Vec<ImportRow>>(content).map_err(|e| e.to_string())
+    let rows = serde_json::from_str::<Vec<ImportRow>>(content).map_err(|e| e.to_string())?;
+    Ok((None, rows, None))
 }
 
 // 读取备份元信息：经系统「打开文件」对话框选文件，解析后返回日期/条数供前端确认弹窗。
@@ -778,18 +803,14 @@ pub fn read_backup_meta(app: tauri::AppHandle) -> Result<Option<BackupMeta>, Str
     };
     let pbuf = p.into_path().map_err(|e| e.to_string())?;
     let content = std::fs::read_to_string(&pbuf).map_err(|e| e.to_string())?;
-    let (exported_at, rows) = if let Ok(env) = serde_json::from_str::<BackupEnvelope>(&content) {
-        (env.exported_at, env.transactions)
-    } else {
-        let rows = serde_json::from_str::<Vec<ImportRow>>(&content).map_err(|e| e.to_string())?;
-        (None, rows)
-    };
+    let (exported_at, rows, countdowns) = parse_backup_payload(&content)?;
     // 旧版无信封时，用最新记录的 updated_time 近似「备份日期」。
     let latest = rows.iter().filter_map(|r| r.updated_time.clone()).max();
     Ok(Some(BackupMeta {
         path: pbuf.to_string_lossy().to_string(),
         exported_at,
         count: rows.len(),
+        countdown_count: countdowns.as_ref().map(|v| v.len()),
         latest_updated: latest,
     }))
 }
@@ -884,12 +905,12 @@ fn validate_import_rows(conn: &Connection, rows: &mut [ImportRow]) -> Result<(),
 #[derive(Serialize)]
 pub struct ImportResult {
     pub count: usize,
+    pub countdown_count: Option<usize>,
 }
-fn upsert_import_rows_in_conn(conn: &Connection, rows: &[ImportRow]) -> Result<(), String> {
-    conn.execute_batch("BEGIN IMMEDIATE; PRAGMA defer_foreign_keys = ON;")
-        .map_err(|e| e.to_string())?;
+
+fn upsert_import_rows_no_tx(conn: &Connection, rows: &[ImportRow]) -> Result<(), String> {
     for r in rows {
-        if let Err(e) = conn.execute(
+        conn.execute(
             "INSERT OR REPLACE INTO transactions \
              (id, title, note, category, status, deadline_type, deadline_date, priority, \
               created_time, completed_time, updated_time, parent_id, show_in_next, deleted, \
@@ -925,10 +946,19 @@ fn upsert_import_rows_in_conn(conn: &Connection, rows: &[ImportRow]) -> Result<(
                 r.next_order_index,
                 r.converted_at,
             ],
-        ) {
-            let _ = conn.execute_batch("ROLLBACK");
-            return Err(e.to_string());
-        }
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn upsert_import_rows_in_conn(conn: &Connection, rows: &[ImportRow]) -> Result<(), String> {
+    conn.execute_batch("BEGIN IMMEDIATE; PRAGMA defer_foreign_keys = ON;")
+        .map_err(|e| e.to_string())?;
+    if let Err(e) = upsert_import_rows_no_tx(conn, rows) {
+        let _ = conn.execute_batch("ROLLBACK");
+        return Err(e);
     }
     if let Err(e) = conn.execute_batch("COMMIT") {
         let _ = conn.execute_batch("ROLLBACK");
@@ -937,15 +967,47 @@ fn upsert_import_rows_in_conn(conn: &Connection, rows: &[ImportRow]) -> Result<(
     Ok(())
 }
 
+fn import_payload_in_conn(
+    conn: &Connection,
+    content: &str,
+) -> Result<ImportResult, String> {
+    let (_exported_at, mut rows, mut countdowns) = parse_backup_payload(content)?;
+    validate_import_rows(conn, &mut rows)?;
+    if let Some(cd_rows) = countdowns.as_mut() {
+        crate::countdowns::validate_import_countdowns(cd_rows)?;
+    }
+    conn.execute_batch("BEGIN IMMEDIATE; PRAGMA defer_foreign_keys = ON;")
+        .map_err(|e| e.to_string())?;
+    if let Err(e) = upsert_import_rows_no_tx(conn, &rows) {
+        let _ = conn.execute_batch("ROLLBACK");
+        return Err(e);
+    }
+    let countdown_count = match countdowns.as_deref() {
+        Some(cd_rows) => {
+            if let Err(e) = crate::countdowns::upsert_import_countdowns_no_tx(conn, cd_rows) {
+                let _ = conn.execute_batch("ROLLBACK");
+                return Err(e);
+            }
+            Some(cd_rows.len())
+        }
+        // 旧版备份不含 countdowns 字段：完全跳过，不报错且不误删现有倒数日
+        None => None,
+    };
+    if let Err(e) = conn.execute_batch("COMMIT") {
+        let _ = conn.execute_batch("ROLLBACK");
+        return Err(e.to_string());
+    }
+    Ok(ImportResult {
+        count: rows.len(),
+        countdown_count,
+    })
+}
+
 #[tauri::command]
 pub fn import_data(state: State<Db>, path: String) -> Result<ImportResult, String> {
     let content = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    let mut rows = parse_import_rows(&content)?;
     let conn = state.0.lock().unwrap_or_else(|e| e.into_inner());
-    validate_import_rows(&conn, &mut rows)?;
-    upsert_import_rows_in_conn(&conn, &rows)?;
-    drop(conn);
-    Ok(ImportResult { count: rows.len() })
+    import_payload_in_conn(&conn, &content)
 }
 
 // ---- 开机自启动（0.1.13，借助 tauri-plugin-autostart） ----
@@ -1138,6 +1200,91 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM transactions", [], |r| r.get(0))
             .unwrap();
         assert_eq!(count, 2);
+    }
+
+    #[test]
+    fn import_legacy_backup_without_countdowns_keeps_existing_countdowns() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&conn).unwrap();
+
+        conn.execute(
+            "INSERT INTO countdowns (id, sync_id, title, target_date, mode, repeat_type, category, pinned, created_time) \
+             VALUES (1, 'cd-1', '保留生日', '2027-01-18', 'countdown', 'yearly', 'birthday', 1, '2026-12-31T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+
+        let legacy_envelope = r#"{
+            "exported_at": "2026-12-01T10:00:00+08:00",
+            "transactions": [
+                {
+                    "id": 1, "title": "老任务", "note": null, "category": "next_action",
+                    "status": "active", "deadline_type": "none", "deadline_date": null,
+                    "priority": 1, "created_time": "2026-12-01T08:00:00Z",
+                    "completed_time": null, "updated_time": null, "parent_id": null,
+                    "show_in_next": 0, "deleted": 0, "order_index": null,
+                    "reminder_time": null, "reminder_done": 0, "time_slot": "none"
+                }
+            ]
+        }"#;
+        let res = import_payload_in_conn(&conn, legacy_envelope).unwrap();
+        assert_eq!(res.count, 1);
+        assert_eq!(res.countdown_count, None);
+
+        let cd_cnt: i64 = conn
+            .query_row("SELECT COUNT(*) FROM countdowns WHERE title = '保留生日'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(cd_cnt, 1);
+
+        // 新版备份带 countdowns 时应一并导入；若倒数日校验失败则事务也整体回滚
+        let bad_new_backup = r#"{
+            "exported_at": "2026-12-31T10:00:00+08:00",
+            "transactions": [
+                {
+                    "id": 2, "title": "不应写入的事务", "note": null, "category": "next_action",
+                    "status": "active", "deadline_type": "none", "deadline_date": null,
+                    "priority": 1, "created_time": "2026-12-31T08:00:00Z",
+                    "completed_time": null, "updated_time": null, "parent_id": null,
+                    "show_in_next": 0, "deleted": 0, "order_index": null,
+                    "reminder_time": null, "reminder_done": 0, "time_slot": "none"
+                }
+            ],
+            "countdowns": [
+                {
+                    "id": 2, "sync_id": "cd-bad", "title": "坏日期", "note": null,
+                    "target_date": "2026-02-29", "mode": "countdown", "repeat_type": "none",
+                    "category": "other", "pinned": 0, "order_index": 0,
+                    "remind_days_before": null, "remind_time": null, "remind_last_key": null,
+                    "created_time": "2026-12-31T08:00:00Z", "updated_time": null
+                }
+            ]
+        }"#;
+        assert!(import_payload_in_conn(&conn, bad_new_backup).is_err());
+        let tx2_cnt: i64 = conn
+            .query_row("SELECT COUNT(*) FROM transactions WHERE id = 2", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(tx2_cnt, 0);
+
+        let valid_new_backup = r#"{
+            "exported_at": "2026-12-31T10:00:00+08:00",
+            "transactions": [],
+            "countdowns": [
+                {
+                    "id": 3, "sync_id": "cd-3", "title": "考试日", "note": "带证件",
+                    "target_date": "2027-06-07", "mode": "countdown", "repeat_type": "none",
+                    "category": "exam", "pinned": 1, "order_index": 0,
+                    "remind_days_before": 3, "remind_time": "09:00", "remind_last_key": null,
+                    "created_time": "2026-12-31T08:00:00Z", "updated_time": null
+                }
+            ]
+        }"#;
+        let res2 = import_payload_in_conn(&conn, valid_new_backup).unwrap();
+        assert_eq!(res2.count, 0);
+        assert_eq!(res2.countdown_count, Some(1));
+        let cd_total: i64 = conn
+            .query_row("SELECT COUNT(*) FROM countdowns", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(cd_total, 2);
     }
 }
 

@@ -6,7 +6,7 @@ use tauri::Manager;
 pub struct Db(pub Mutex<Connection>);
 
 /// 当前结构版本。加列 / 建索引 / 数据清洗都必须 +1，并在 migrate 里加一个 if 块。
-const SCHEMA_VERSION: i32 = 5;
+const SCHEMA_VERSION: i32 = 6;
 
 /// 幂等补列：先查 PRAGMA table_info，缺了才 ALTER。
 /// 不用 `let _ = ALTER` —— 那会把"磁盘坏了"和"列已存在"混为一谈。
@@ -157,6 +157,31 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
             "converted_at",
             "ALTER TABLE transactions ADD COLUMN converted_at TEXT",
         )?;
+    }
+
+    if v < 6 {
+        // 1.8.0（Dates -> Countdowns）：新增独立 countdowns 表，幂等建表，零影响 transactions。
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS countdowns (
+               id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+               sync_id            TEXT,
+               title              TEXT    NOT NULL,
+               note               TEXT,
+               target_date        TEXT    NOT NULL,
+               mode               TEXT    NOT NULL DEFAULT 'countdown',
+               repeat_type        TEXT    NOT NULL DEFAULT 'none',
+               category           TEXT    NOT NULL DEFAULT 'other',
+               pinned             INTEGER NOT NULL DEFAULT 0,
+               order_index        INTEGER,
+               remind_days_before INTEGER,
+               remind_time        TEXT,
+               remind_last_key    TEXT,
+               created_time       TEXT    NOT NULL,
+               updated_time       TEXT
+             );
+             CREATE INDEX IF NOT EXISTS idx_countdowns_pinned_order ON countdowns(pinned DESC, order_index ASC, id ASC);",
+        )
+        .map_err(|e| e.to_string())?;
     }
 
     if v < SCHEMA_VERSION {
@@ -356,6 +381,33 @@ mod tests {
         let ver: i32 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
         assert_eq!(ver, SCHEMA_VERSION);
         // 幂等
+        migrate(&conn).unwrap();
+    }
+
+    #[test]
+    fn migrate_v6_adds_countdowns_table_without_affecting_transactions() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE transactions (id INTEGER PRIMARY KEY, title TEXT NOT NULL, status TEXT NOT NULL, created_time TEXT NOT NULL, updated_time TEXT);
+             INSERT INTO transactions (title, status, created_time) VALUES ('旧事务', 'active', '2026-12-01T08:00:00Z');",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", &5).unwrap();
+
+        migrate(&conn).unwrap();
+
+        let tx_cnt: i64 = conn
+            .query_row("SELECT COUNT(*) FROM transactions WHERE title = '旧事务'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(tx_cnt, 1);
+
+        let cd_cnt: i64 = conn
+            .query_row("SELECT COUNT(*) FROM countdowns", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(cd_cnt, 0);
+
+        let ver: i32 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+        assert_eq!(ver, SCHEMA_VERSION);
         migrate(&conn).unwrap();
     }
 }

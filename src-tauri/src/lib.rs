@@ -1,5 +1,6 @@
 mod backup;
 mod commands;
+mod countdowns;
 mod db;
 mod focus;
 mod log;
@@ -167,6 +168,13 @@ pub fn run() {
             commands::archive_transactions,
             commands::unarchive_transactions,
             commands::convert_inbox,
+            countdowns::list_countdowns,
+            countdowns::create_countdown,
+            countdowns::update_countdown,
+            countdowns::delete_countdown,
+            countdowns::restore_countdown,
+            countdowns::reorder_countdowns,
+            countdowns::reassign_countdown_category,
             commands::reset_all_data,
             commands::export_data,
             commands::export_markdown,

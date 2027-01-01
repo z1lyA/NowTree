@@ -11,6 +11,7 @@ export interface BackupMeta {
   path: string;
   exported_at: string | null;
   count: number;
+  countdown_count?: number | null;
   latest_updated: string | null;
 }
 
@@ -19,6 +20,7 @@ export interface UseShellDeps {
   loadActive: () => void | Promise<void>;
   loadInbox: () => void | Promise<void>;
   loadHistory: () => void | Promise<void>;
+  loadCountdowns: () => void | Promise<void>;
   isDev: boolean;
   setDataOpen: (v: boolean) => void;
   /** 关闭确认弹出前，先收起其他覆盖层（如每日启动弹窗），保证关闭确认框始终置顶 */
@@ -48,7 +50,7 @@ export interface UseShellReturn {
 }
 
 export function useShell(deps: UseShellDeps): UseShellReturn {
-  const { showToast, loadActive, loadInbox, loadHistory, isDev, setDataOpen, dismissOverlays } = deps;
+  const { showToast, loadActive, loadInbox, loadHistory, loadCountdowns, isDev, setDataOpen, dismissOverlays } = deps;
   const [autostart, setAutostart] = useState(false);
   const [checkSoundOn, setCheckSoundOn] = useState(true);
   const [importMeta, setImportMeta] = useState<BackupMeta | null>(null);
@@ -161,9 +163,16 @@ export function useShell(deps: UseShellDeps): UseShellReturn {
   async function confirmImport() {
     if (!importMeta) return;
     try {
-      const res = await invoke<{ count: number }>("import_data", { path: importMeta.path });
-      await Promise.all([loadActive(), loadInbox(), loadHistory()]);
-      showToast(`成功导入 ${res.count} 条事务`);
+      const res = await invoke<{ count: number; countdown_count?: number | null }>(
+        "import_data",
+        { path: importMeta.path },
+      );
+      await Promise.all([loadActive(), loadInbox(), loadHistory(), loadCountdowns()]);
+      if (res.countdown_count != null) {
+        showToast(`成功导入 ${res.count} 条事务、${res.countdown_count} 条倒数日`);
+      } else {
+        showToast(`成功导入 ${res.count} 条事务（已保留现有倒数日）`);
+      }
     } catch (e) {
       showToast("导入失败：" + (e instanceof Error ? e.message : String(e)));
     } finally {
@@ -173,7 +182,7 @@ export function useShell(deps: UseShellDeps): UseShellReturn {
   async function confirmReset() {
     try {
       await invoke("reset_all_data");
-      await Promise.all([loadActive(), loadInbox(), loadHistory()]);
+      await Promise.all([loadActive(), loadInbox(), loadHistory(), loadCountdowns()]);
       showToast("已清空所有数据");
     } catch (e) {
       showToast("清空失败：" + (e as Error).message);
