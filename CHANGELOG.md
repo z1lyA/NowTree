@@ -4,6 +4,48 @@
 
 ---
 
+## 1.8.0（2027-01-02）
+
+本次为 **Dates 一级入口与独立倒数日（Countdowns）视图上线**：在侧栏新增统一时间维度入口 `Dates`（首期上线 `Countdowns` 分页，为 `1.9.0` 的 `Calendar` 分页预留原位槽位）；新增独立 `countdowns` 存储表，彻底隔离于 GTD 事务、历史与月度树统计；支持倒数/正数纪念日、公历重复（含闰日与月末夹紧）、自定义标签、置顶与空槽拖拽排序、单位点击切换、提前提醒接入 Windows 不抢焦点提醒窗口（仅「知道了」写回周期锚点键）以及向后兼容的备份导入导出。同时修复已完成事务跨天相对期限展示与跨栏拖拽原子更新问题。
+
+### 新功能
+- **Dates 一级入口与倒数日（Countdowns）核心视图（`src-tauri/src/countdowns.rs`、`src-tauri/src/db.rs`、`src-tauri/src/schema.sql`、`src/components/DatesView.tsx`、`src/components/CountdownsPanel.tsx`、`src/components/CountdownTagModal.tsx`、`src/store/useCountdownStore.ts`、`src/services/countdownService.ts`）**：
+  - 侧栏新增英文标签 + 线性图标的 `Dates` 入口，顶部采用 `SegmentedControl` 分页并记忆上次停留分页（`src/utils/datesPrefs.ts`）。
+  - 新增幂等建表的独立 `countdowns` 表（含 `sync_id` 预留字段），配套 `TauriCountdownRepository` / `MemoryCountdownRepository` 双实现；不经过 `Inbox`，不进入 `History`、`Forest` 或月度树活跃统计。
+  - 按目标日期与今天对比自动判定**倒数**（「还有 X 天 / 就是今天 / 已过期 X 天」）或**正数纪念**（「已过 X 天」）；支持一次性 / 每月 / 每年公历重复，精确夹紧 `02-29` 闰日与 `31` 号月末并展示周期细进度条。
+  - 支持点击卡片切换 `年·月·周·天` / `月·天` / `周·天` / `纯天数` 展示单位（`src/utils/countdownUnits.ts`）、置顶与同组空槽拖拽重排（`src/hooks/useCardDrag.ts`）。
+  - 支持自定义分类标签（默认预设「生日 / 考试 / 纪念日 / 其他」，「其他」为受保护兜底项；删除标签自动迁往「其他」并支持撤销）。
+  - 删除遵循 ADR-0001 直接物理删除，保留前端 5 秒撤销恢复（按原 `id` 与原始时间戳插回）。
+  - 备份导出/导入支持可选 `countdowns` 字段，旧版不含该字段的备份导入时保留现有倒数日不误删。
+- **倒数日提前提醒接入 Windows 提醒窗口（`src/services/countdownService.ts`、`src/services/reminderCards.ts`、`src/services/reminders.ts`、`src/hooks/useLifecycle.ts`、`src/reminder/ReminderApp.tsx`、`src/styles/reminder.css`、`src-tauri/src/reminder.rs`）**：
+  - 支持配置提前提醒（不提醒 / 当天 / 提前 `1 / 3 / 7` 天 + 本地 `HH:mm` 时刻），触发窗口为 `[发生日 - 提前天数 @ HH:mm, 发生日 23:59:59]`，支持跨午夜与晚开机补弹；一次性过期目标不补弹。
+  - 并入现有 `useReminderScheduler` 与 `useReminderScan` 调度链路，通过会话级已投递键与 Rust `overflow` 队列去重避免重复弹窗；重复倒数日跨入下一周期自动重武装。
+  - 提醒窗口新增 `countdown` 专属卡片（跟随标签色，左侧数字/「今」徽章，不自动消失，不提供事务完成勾选或「稍后」），点击「知道了」仅写回本周期锚点键 `remind_last_key`，绝不写入事务表、归档或月度树。
+  - 两端（Rust `update_in_conn` 与 `MemoryCountdownRepository`）统一校验提醒参数并在修改目标日/模式/重复/提前天数/时刻时自动重置 `remind_last_key`。
+
+### 优化
+- **倒数日表单与卡片视觉打磨（`src/components/CountdownFormModal.tsx`、`src/components/TimeWheel.tsx`、`src/components/CountdownsPanel.tsx`、`src/styles/index.css`）**：
+  - 复用 `TimeWheel` 惯性鼓轮封装 `TimeOnlyPopover`（带 `09:00` / `12:00` / `20:00` 快捷预设，`Esc` 优先关闭弹层而不误关表单），保持与事务提醒完全一致的选时手感。
+  - 表单「分类标签」从全宽下拉改为横向彩色圆点胶囊点选（`max-height: 102px; overflow-y: auto;` 兜底防撑爆弹窗），并收紧字段顺序与单行备注，将提醒提示与结果预览合并为一条（色值跟随选中标签）。
+  - 倒数日主界面卡片（边框、悬停态、焦点环与非逾期主数字）统一跟随标签色，`is-today` 保留更强的强调微晕，`is-overdue` 保留警示红；启用提醒的卡片在脚部上方显示轻量铃铛微标。
+
+### 修复
+- **已完成事务相对期限固化与跨栏拖拽原子更新（`src/utils/txText.ts`、`src/store/useTxStore.ts`、`src/components/NextView.tsx`）**：
+  - 已完成事务展示相对期限时固化到实际完成日锚点，避免跨天后文案漂移；跨栏拖拽排序改为原子乐观更新，减少闪跳。
+
+### 工程
+- 新增/扩展测试：`src/services/countdownService.test.ts`、`src/data/countdownRepo.test.ts`、`src/hooks/useCardDrag.test.ts`、`src/utils/countdownTags.test.ts`、`src/services/txMeta.test.ts`、`src/store/useTxStore.test.ts` 及 Rust `countdowns` / `db` / `commands` 单元测试。
+- 更新 `GLOSSARY.md` 补充 `Dates`、`倒数日`、`硬时间日历`、`Notes`、`Vault`、`TreeS`、`同步墓碑` 领域术语（独立提交）。
+- 版本号同步更新至 `1.8.0`（`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src/App.tsx`、`src-tauri/Cargo.lock`）。
+- 四项自检：`npx tsc --noEmit`、`npm test`（`24/24` 文件，`272/272` 用例）、`npm run build`、`cargo build --manifest-path src-tauri/Cargo.toml`（含 Rust `countdowns` 5 项单测）全部通过。
+
+### 已知限制
+- 倒数日暂不支持农历/阴历生日与法定节假日库。
+- `Dates` 中的 `Calendar` 硬时间月历分页将于 `1.9.0` 原位接入。
+- 若弹出倒数日提醒卡后未点「知道了」即退出应用，下次启动仍在触发窗口内时会再次提醒；总开关关闭时不推送且不写回锚点键。
+
+---
+
 ## 1.7.2（2026-12-31）
 
 本次为 **Next Actions 快捷推迟到明天、Project 已完成子事务自动收纳与父项优先级圆点显示**：在 `Next Actions` 悬停未逾期「今日」标签可一键推迟到明天（移回未分配并支持 5 秒撤销）；`Projects` 视图将已完成子事务默认收纳为末尾一行摘要并收口只读边界，同时补齐父项 `P2`–`P5` 语义优先级圆点；顺带修复月末 `tomorrow` 日期进位与逾期相对期限文案错误。零数据库迁移，兼容既有全部数据与业务流程。
