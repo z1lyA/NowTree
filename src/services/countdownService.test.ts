@@ -5,14 +5,23 @@ import {
   clampedYmd,
   computeCycleProgress,
   computeGroupReorderUpdates,
+  countdownReminderKey,
   defaultUnitMode,
   describeCountdown,
   diffCalendarDays,
+  evaluateCountdownReminder,
   formatDisplayParts,
+  formatRemindBadgeLabel,
+  getDueCountdownReminders,
+  getNextCountdownWakeMs,
   inferCountdownMode,
+  isValidRemindDaysBefore,
+  isValidRemindTime,
   isValidYmd,
   nextOccurrenceDate,
+  shouldResetCountdownRemindKey,
   sortCountdowns,
+  subtractCalendarDays,
 } from "./countdownService";
 import type { Countdown } from "../types/countdown";
 
@@ -204,5 +213,182 @@ describe("countdownService 公历日期与重复规则", () => {
       { id: 30, order_index: 2 },
       { id: 20, order_index: 3 },
     ]);
+  });
+});
+
+describe("countdownService 提前提醒与周期锚点去重", () => {
+  it("校验提前天数与 HH:mm 时刻并支持纯公历日期减法", () => {
+    expect(isValidRemindDaysBefore(0)).toBe(true);
+    expect(isValidRemindDaysBefore(1)).toBe(true);
+    expect(isValidRemindDaysBefore(3)).toBe(true);
+    expect(isValidRemindDaysBefore(7)).toBe(true);
+    expect(isValidRemindDaysBefore(2)).toBe(false);
+    expect(isValidRemindDaysBefore(null)).toBe(false);
+
+    expect(isValidRemindTime("00:00")).toBe(true);
+    expect(isValidRemindTime("09:05")).toBe(true);
+    expect(isValidRemindTime("23:59")).toBe(true);
+    expect(isValidRemindTime("24:00")).toBe(false);
+    expect(isValidRemindTime("9:00")).toBe(false);
+
+    expect(subtractCalendarDays("2027-01-02", 3)).toBe("2026-12-30");
+    expect(subtractCalendarDays("2024-03-01", 1)).toBe("2024-02-29");
+    expect(subtractCalendarDays("2026-03-01", 1)).toBe("2026-02-28");
+    expect(formatRemindBadgeLabel(0, "09:00")).toBe("当天 09:00");
+    expect(formatRemindBadgeLabel(3, "20:30")).toBe("提前3天 20:30");
+  });
+
+  it("覆盖提前 0/1/3/7 天精确触发点与未到点不触发", () => {
+    for (const days of [0, 1, 3, 7] as const) {
+      const item = mkCountdown({
+        id: 100 + days,
+        target_date: "2027-01-10",
+        repeat_type: "none",
+        remind_days_before: days,
+        remind_time: "09:00",
+      });
+      const triggerDay = subtractCalendarDays("2027-01-10", days);
+      const before = new Date(`${triggerDay}T08:59:59`);
+      const atTime = new Date(`${triggerDay}T09:00:00`);
+
+      const evBefore = evaluateCountdownReminder(item, before);
+      expect(evBefore?.due).toBe(false);
+      expect(evBefore?.nextWakeAtMs).toBe(atTime.getTime());
+
+      const evAt = evaluateCountdownReminder(item, atTime);
+      expect(evAt?.due).toBe(true);
+      expect(evAt?.occurrenceKey).toBe("2027-01-10");
+      expect(evAt?.daysRemaining).toBe(days);
+    }
+  });
+
+  it("支持跨午夜与晚开机补弹，超过一次性发生日当天末尾不再补弹", () => {
+    const item = mkCountdown({
+      id: 1,
+      target_date: "2027-01-10",
+      repeat_type: "none",
+      remind_days_before: 3,
+      remind_time: "09:00",
+    });
+
+    // 提前 3 天提醒在次日开机补弹，剩余天数如实变为 2
+    const nextDay = evaluateCountdownReminder(item, new Date(2027, 0, 8, 10, 0, 0));
+    expect(nextDay?.due).toBe(true);
+    expect(nextDay?.daysRemaining).toBe(2);
+
+    // 发生日当天深夜仍可补弹，显示「今天」（daysRemaining = 0）
+    const endOfTarget = evaluateCountdownReminder(item, new Date(2027, 0, 10, 23, 59, 0));
+    expect(endOfTarget?.due).toBe(true);
+    expect(endOfTarget?.daysRemaining).toBe(0);
+
+    // 跨过发生日午夜（2027-01-11 00:00），一次性目标不再补弹
+    const afterMidnight = evaluateCountdownReminder(item, new Date(2027, 0, 11, 0, 0, 0));
+    expect(afterMidnight?.due).toBe(false);
+    expect(afterMidnight?.nextWakeAtMs).toBeNull();
+  });
+
+  it("同一周期确认后不重复触发，一次性正数纪念日已过去时不提醒", () => {
+    const acked = mkCountdown({
+      id: 2,
+      target_date: "2027-01-10",
+      repeat_type: "none",
+      remind_days_before: 3,
+      remind_time: "09:00",
+      remind_last_key: "2027-01-10",
+    });
+    expect(evaluateCountdownReminder(acked, new Date(2027, 0, 7, 12, 0, 0))?.due).toBe(false);
+    expect(evaluateCountdownReminder(acked, new Date(2027, 0, 10, 9, 0, 0))?.due).toBe(false);
+    expect(evaluateCountdownReminder(acked, new Date(2027, 0, 10, 9, 0, 0))?.nextWakeAtMs).toBeNull();
+
+    const pastOneOffCountup = mkCountdown({
+      id: 3,
+      target_date: "2025-07-21",
+      mode: "countup",
+      repeat_type: "none",
+      remind_days_before: 1,
+      remind_time: "09:00",
+    });
+    expect(evaluateCountdownReminder(pastOneOffCountup, new Date(2027, 0, 2, 10, 0, 0))).toBeNull();
+  });
+
+  it("每月与每年重复（含月末 31 号与闰日 02-29）跨入新周期后自动重武装", () => {
+    const monthly31 = mkCountdown({
+      id: 10,
+      target_date: "2026-01-31",
+      repeat_type: "monthly",
+      remind_days_before: 1,
+      remind_time: "09:00",
+      remind_last_key: "2026-02-28",
+    });
+    // 2/28 已确认，当天不重弹且下一次唤醒排在 3/30 09:00
+    const ackFeb = evaluateCountdownReminder(monthly31, new Date(2026, 1, 28, 12, 0, 0));
+    expect(ackFeb?.due).toBe(false);
+    expect(ackFeb?.nextWakeAtMs).toBe(new Date(2026, 2, 30, 9, 0, 0).getTime());
+
+    // 跨入 3 月后自动重武装，3/30 09:00 再次触发
+    const marTrigger = evaluateCountdownReminder(monthly31, new Date(2026, 2, 30, 9, 0, 0));
+    expect(marTrigger?.due).toBe(true);
+    expect(marTrigger?.occurrenceKey).toBe("2026-03-31");
+    expect(marTrigger?.daysRemaining).toBe(1);
+
+    // 每年重复的正数纪念日（出生日期）同样支持提前提醒与跨年重武装
+    const leapBirthday = mkCountdown({
+      id: 11,
+      target_date: "2004-02-29",
+      mode: "countup",
+      repeat_type: "yearly",
+      remind_days_before: 1,
+      remind_time: "08:30",
+      remind_last_key: "2027-02-28",
+    });
+    // 2028 为闰年，发生日恢复 2028-02-29，提醒日在 2028-02-28 08:30
+    const leapWake = evaluateCountdownReminder(leapBirthday, new Date(2027, 2, 1, 10, 0, 0));
+    expect(leapWake?.due).toBe(false);
+    expect(leapWake?.occurrenceKey).toBe("2028-02-29");
+    expect(leapWake?.nextWakeAtMs).toBe(new Date(2028, 1, 28, 8, 30, 0).getTime());
+
+    const leapDue = evaluateCountdownReminder(leapBirthday, new Date(2028, 1, 28, 8, 30, 0));
+    expect(leapDue?.due).toBe(true);
+    expect(leapDue?.occurrenceKey).toBe("2028-02-29");
+  });
+
+  it("修改目标日、模式、重复类型或提醒参数时判定需重置周期标记", () => {
+    const base = {
+      target_date: "2027-01-10",
+      mode: "countdown" as const,
+      repeat_type: "yearly" as const,
+      remind_days_before: 3,
+      remind_time: "09:00",
+    };
+    expect(shouldResetCountdownRemindKey(base, { ...base })).toBe(false);
+    expect(shouldResetCountdownRemindKey(base, { ...base, target_date: "2027-01-12" })).toBe(true);
+    expect(shouldResetCountdownRemindKey(base, { ...base, repeat_type: "monthly" })).toBe(true);
+    expect(shouldResetCountdownRemindKey(base, { ...base, mode: "countup" })).toBe(true);
+    expect(shouldResetCountdownRemindKey(base, { ...base, remind_days_before: 1 })).toBe(true);
+    expect(shouldResetCountdownRemindKey(base, { ...base, remind_time: "10:00" })).toBe(true);
+  });
+
+  it("聚合到期列表与忽略已投递会话键的最早唤醒时间", () => {
+    const a = mkCountdown({
+      id: 1,
+      target_date: "2027-01-05",
+      remind_days_before: 3,
+      remind_time: "09:00",
+    });
+    const b = mkCountdown({
+      id: 2,
+      target_date: "2027-01-08",
+      remind_days_before: 1,
+      remind_time: "10:00",
+    });
+    const now = new Date(2027, 0, 2, 12, 0, 0);
+    const due = getDueCountdownReminders([a, b], now);
+    expect(due.map((d) => d.item.id)).toEqual([1]);
+
+    expect(getNextCountdownWakeMs([a, b], now)).toBe(now.getTime());
+    const ignored = new Set([countdownReminderKey(1, "2027-01-05")]);
+    expect(getNextCountdownWakeMs([a, b], now, ignored)).toBe(
+      new Date(2027, 0, 7, 10, 0, 0).getTime(),
+    );
   });
 });

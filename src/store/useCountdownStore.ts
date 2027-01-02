@@ -3,14 +3,33 @@ import { create } from "zustand";
 import { countdownRepo } from "../data";
 import {
   computeGroupReorderUpdates,
+  countdownReminderKey,
+  getDueCountdownReminders,
+  shouldResetCountdownRemindKey,
   sortCountdowns,
 } from "../services/countdownService";
+import { countdownReminderCardOf, pushReminderCards } from "../services/reminders";
+import { loadCountdownTags, resolveCountdownTag } from "../utils/countdownTags";
 import type {
   CountdownPatch,
   NewCountdownInput,
 } from "../data/countdownRepository";
 import type { Countdown } from "../types/countdown";
 import { showToast } from "../toast";
+
+// 会话级已投递提醒键集合：避免 30s 扫描重复发卡刷屏；重启后若用户仍未点「知道了」会再提醒。
+const sentCountdownReminderKeys = new Set<string>();
+
+function clearSentKeysForItem(id: number): void {
+  const prefix = `countdown:${id}:`;
+  for (const k of [...sentCountdownReminderKeys]) {
+    if (k.startsWith(prefix)) sentCountdownReminderKeys.delete(k);
+  }
+}
+
+export function getSentCountdownReminderKeys(): Set<string> {
+  return sentCountdownReminderKeys;
+}
 
 interface CountdownStore {
   items: Countdown[];
@@ -24,6 +43,7 @@ interface CountdownStore {
   reorderGroup: (groupPinned: boolean, newVisibleOrderIds: number[]) => Promise<void>;
   reassignCategory: (fromCategory: string, toCategory: string) => Promise<void>;
   restoreCategoryForIds: (ids: number[], toCategory: string) => Promise<void>;
+  checkCountdownReminders: () => Promise<void>;
 }
 
 export const useCountdownStore = create<CountdownStore>((set, get) => ({
@@ -52,7 +72,15 @@ export const useCountdownStore = create<CountdownStore>((set, get) => ({
 
   async updateCountdown(id, patch) {
     try {
+      const prev = get().items.find((x) => x.id === id);
       const updated = await countdownRepo.update(id, patch);
+      if (
+        prev &&
+        (patch.clear_remind_last_key ||
+          shouldResetCountdownRemindKey(prev, updated))
+      ) {
+        clearSentKeysForItem(id);
+      }
       set((s) => ({
         items: sortCountdowns(s.items.map((x) => (x.id === id ? updated : x))),
       }));
@@ -78,6 +106,7 @@ export const useCountdownStore = create<CountdownStore>((set, get) => ({
     try {
       const removed = await countdownRepo.hardDelete(id);
       if (removed) {
+        clearSentKeysForItem(id);
         set((s) => ({ items: s.items.filter((x) => x.id !== id) }));
       }
       return removed;
@@ -89,6 +118,7 @@ export const useCountdownStore = create<CountdownStore>((set, get) => ({
 
   async restoreCountdown(row) {
     await countdownRepo.restore(row);
+    clearSentKeysForItem(row.id);
     set((s) => ({
       items: sortCountdowns([...s.items.filter((x) => x.id !== row.id), row]),
     }));
@@ -136,6 +166,30 @@ export const useCountdownStore = create<CountdownStore>((set, get) => ({
       }));
     } catch (e) {
       showToast(`恢复标签关联失败：${(e as Error).message}`);
+    }
+  },
+
+  async checkCountdownReminders() {
+    const items = get().items;
+    if (items.length === 0) return;
+    const dueList = getDueCountdownReminders(items, new Date()).filter(
+      (due) => !sentCountdownReminderKeys.has(countdownReminderKey(due.item.id, due.occurrenceKey)),
+    );
+    if (dueList.length === 0) return;
+
+    const tags = loadCountdownTags();
+    const cards = dueList.map((due) =>
+      countdownReminderCardOf(due, resolveCountdownTag(due.item.category, tags)),
+    );
+    try {
+      const delivered = await pushReminderCards(cards);
+      if (delivered) {
+        for (const card of cards) {
+          sentCountdownReminderKeys.add(card.key);
+        }
+      }
+    } catch {
+      // 弹窗投递失败时不写锚点键、不锁会话集合，下次轮询会自动重试。
     }
   },
 }));

@@ -1,24 +1,25 @@
 // 1.1.5：右下角提醒卡片的纯数据与队列规则（不依赖 React / Tauri，可单测）。
 //
-// 一套卡片模型供三种场景共用：
-//   - task   事务提醒（每条事务独占一张卡，绝不把多条事务塞进一张卡）
-//   - review Inbox 每周回顾
-//   - daily  每日摘要（原「今日」启动弹窗的内容整体移入卡片）
+// 一套卡片模型供四种场景共用：
+//   - task      事务提醒（每条事务独占一张卡，绝不把多条事务塞进一张卡）
+//   - review    Inbox 每周回顾
+//   - daily     每日摘要（原「今日」启动弹窗的内容整体移入卡片）
+//   - countdown 倒数日提前提醒（1.8.0，仅「知道了」写回周期锚点，不写入事务表）
 //
 // key 是去重与移除的唯一标识：
-//   task:<id> / review:<本地日期> / daily:<本地日期>:<slot>
+//   task:<id> / review:<本地日期> / daily:<本地日期>:<slot> / countdown:<id>:<发生日>
 // 语言无关，主窗口与提醒窗口共用同一份规则。
 
-export type ReminderKind = "task" | "review" | "daily";
+export type ReminderKind = "task" | "review" | "daily" | "countdown";
 export type ReminderSlot = "morning" | "noon" | "evening" | "rest";
 
 export interface ReminderCard {
   key: string;
   kind: ReminderKind;
-  // task 卡对应的事务 id（review / daily 为 null）
+  // task / countdown 卡对应的实体 id（review / daily 为 null）
   id?: number | null;
   title: string;
-  // task 卡展示的备注
+  // task / countdown 卡展示的备注
   note?: string | null;
   // daily 卡：当前时段的事务标题（按 order_index 顺序）
   tasks?: string[];
@@ -32,6 +33,15 @@ export interface ReminderCard {
   dateText?: string | null;
   // 设置里的「预览」实验卡：只展示样式，不提供完成 / 稍后（只有关闭）
   preview?: boolean;
+  // 1.8.0 countdown 卡：本周期目标发生日锚点键（YYYY-MM-DD）
+  occurrenceKey?: string | null;
+  // 1.8.0 countdown 卡：剩余天数（0 表示「就是今天」）
+  daysRemaining?: number | null;
+  // 1.8.0 countdown 卡：分类标签文案与配色档位
+  categoryLabel?: string | null;
+  categoryColor?: string | null;
+  // 1.8.0 countdown 卡：目标发生日展示串（YYYY-MM-DD）
+  targetDate?: string | null;
 }
 
 // 合并新卡片到当前队列：

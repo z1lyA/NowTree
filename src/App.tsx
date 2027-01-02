@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState, useRef } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { appDataDir, join } from "@tauri-apps/api/path";
 import { invoke } from "@tauri-apps/api/core";
@@ -103,7 +103,13 @@ export default function App() {
   const loadInbox = useTxStore((s) => s.loadInbox);
   const loadHistory = useTxStore((s) => s.loadHistory);
   const loadCountdowns = useCountdownStore((s) => s.loadCountdowns);
+  const countdowns = useCountdownStore((s) => s.items);
+  const checkCountdownReminders = useCountdownStore((s) => s.checkCountdownReminders);
   const checkReminders = useTxStore((s) => s.checkReminders);
+  const checkAllReminders = useCallback(() => {
+    void checkReminders();
+    void checkCountdownReminders();
+  }, [checkReminders, checkCountdownReminders]);
   const rolloverDay = useTxStore((s) => s.rolloverDay);
   const todayKey = useTxStore((s) => s.todayKey);
   const inbox = useTxStore((s) => s.inbox);
@@ -149,9 +155,9 @@ export default function App() {
   // 0.1.19：toast / 主题 / 提醒扫描 / 跨零点自动更新 抽离为独立 hook，降低 App 体积。
   const { toast, toastAction, showToast, dismissToast } = useToast();
   const { theme, chooseTheme } = useTheme();
-  useReminderScan(checkReminders);
-  // 1.1.5：精确到点的提醒调度（Rust 定时 + 前端兜底），不再等 30 秒轮询。
-  useReminderScheduler(checkReminders, active);
+  useReminderScan(checkAllReminders);
+  // 1.1.5 / 1.8.0：精确到点的提醒调度（Rust 定时 + 前端兜底），同时涵盖事务提醒与倒数日提前提醒。
+  useReminderScheduler(checkAllReminders, active, countdowns);
   useDayRollover(rolloverDay);
   useToastSubscription(showToast);
   // 1.1.5：Inbox 每周回顾 + 每日摘要卡（两者都走右下角自定义提醒窗口）
@@ -196,6 +202,7 @@ export default function App() {
           void loadActive();
           void loadInbox();
           void loadHistory();
+          void loadCountdowns();
         });
         unOpenView = await listen<string>("nowtree:open-view", (e) => {
           if (e.payload === "inbox") {
@@ -204,7 +211,7 @@ export default function App() {
           }
         });
         unReminderDue = await listen("nowtree:reminder-due", () => {
-          void checkReminders();
+          checkAllReminders();
         });
         unFocusState = await listen<boolean>("nowtree:focus-window-state", (e) => {
           const open = Boolean(e.payload);
@@ -227,7 +234,7 @@ export default function App() {
       unFocusState?.();
       unFocusComplete?.();
     };
-  }, [loadActive, loadInbox, loadHistory, checkReminders]);
+  }, [loadActive, loadInbox, loadHistory, loadCountdowns, checkAllReminders]);
 
   // C11 修复：挂载时解析真实数据文件绝对路径（依赖 Tauri 的 appDataDir，
   // 由 identifier 决定，不随用户名/系统写死）。浏览器预览环境给出内存提示。

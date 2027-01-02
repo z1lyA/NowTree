@@ -6,7 +6,9 @@
 // 非 Tauri 环境（纯浏览器预览 / 单测）没有窗口能力，静默跳过，不影响主流程。
 import { invoke } from "@tauri-apps/api/core";
 import type { Transaction } from "../types/transaction";
+import type { Countdown, CountdownTagDef } from "../types/countdown";
 import type { ReminderCard } from "./reminderCards";
+import { countdownReminderKey, type DueCountdownReminder } from "./countdownService";
 import { localDateKey } from "../utils/weeklyReview";
 import { getReminderPrefs, reminderLayoutOf, type ReminderPrefs } from "../utils/reminderPrefs";
 import { isTauri } from "../utils/isTauri";
@@ -39,6 +41,25 @@ export function reminderCardOf(tx: Transaction): ReminderCard {
     id: tx.id,
     title: tx.title,
     note: tx.note ?? null,
+  };
+}
+
+// 1.8.0 倒数日提前提醒卡：key 按实体 id + 本周期发生日锚点键唯一标识。
+export function countdownReminderCardOf(
+  due: DueCountdownReminder | { item: Countdown; occurrenceKey: string; daysRemaining: number },
+  tag: Pick<CountdownTagDef, "label" | "color">,
+): ReminderCard {
+  return {
+    key: countdownReminderKey(due.item.id, due.occurrenceKey),
+    kind: "countdown",
+    id: due.item.id,
+    title: due.item.title,
+    note: due.item.note ?? null,
+    occurrenceKey: due.occurrenceKey,
+    daysRemaining: due.daysRemaining,
+    categoryLabel: tag.label,
+    categoryColor: tag.color,
+    targetDate: due.occurrenceKey,
   };
 }
 

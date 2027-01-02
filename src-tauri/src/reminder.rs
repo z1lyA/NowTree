@@ -66,6 +66,17 @@ pub struct ReminderCard {
     // 设置里的「预览」实验卡：页面只展示关闭按钮
     #[serde(default)]
     pub preview: Option<bool>,
+    // 1.8.0 倒数日提醒专属字段：点击「知道了」仅写回本周期锚点键，不写入事务表
+    #[serde(default)]
+    pub occurrence_key: Option<String>,
+    #[serde(default)]
+    pub days_remaining: Option<i64>,
+    #[serde(default)]
+    pub category_label: Option<String>,
+    #[serde(default)]
+    pub category_color: Option<String>,
+    #[serde(default)]
+    pub target_date: Option<String>,
 }
 
 // 弹窗个性化里与「窗口几何」相关的部分（前端 utils/reminderPrefs.ts 的 ReminderLayout）。
@@ -442,8 +453,10 @@ fn assign_cards(
                     slots.len() - 1
                 }
                 None => {
-                    overflow.push(card);
-                    overflowed += 1;
+                    if !overflow.iter().any(|c| c.key == card.key) {
+                        overflow.push(card);
+                        overflowed += 1;
+                    }
                     continue;
                 }
             };

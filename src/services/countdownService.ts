@@ -1,8 +1,15 @@
 // 1.8.0：倒数日纯公历日期计算与排序服务（无副作用、显式传入 todayYmd 便于确定性测试）。
 // 所有日期差均走 UTC 零点整日计算，彻底规避本地夏令时与时区偏移误差。
-import type { Countdown, CountdownMode, CountdownRepeat } from "../types/countdown";
+import type {
+  Countdown,
+  CountdownMode,
+  CountdownRemindDays,
+  CountdownRepeat,
+} from "../types/countdown";
 
 const MS_PER_DAY = 86_400_000;
+const VALID_REMIND_DAYS = new Set<number>([0, 1, 3, 7]);
+const REMIND_TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
 export type CountdownUnitMode = "ymd" | "months" | "weeks" | "days";
 
@@ -422,4 +429,226 @@ export function computeGroupReorderUpdates(
   });
 
   return nextGroup.map((item, idx) => ({ id: item.id, order_index: idx }));
+}
+
+// ===== 提前提醒计算与周期锚点键去重 =====
+
+export function isValidRemindDaysBefore(v: unknown): v is CountdownRemindDays {
+  return typeof v === "number" && Number.isInteger(v) && VALID_REMIND_DAYS.has(v);
+}
+
+export function isValidRemindTime(s: string | null | undefined): s is string {
+  return typeof s === "string" && REMIND_TIME_RE.test(s);
+}
+
+/** 纯 UTC 公历整日减法，避免夏令时与跨月/跨年/闰年偏移。 */
+export function subtractCalendarDays(ymd: string, days: number): string {
+  const p = parseYmd(ymd);
+  if (!p) return ymd;
+  const d = new Date(Date.UTC(p.y, p.m - 1, p.d - days));
+  return formatYmd(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
+}
+
+/** 把本地 YYYY-MM-DD + HH:mm 转为 epoch 毫秒。 */
+export function localYmdHmToMs(ymd: string, hhmm: string): number {
+  const p = parseYmd(ymd);
+  const m = REMIND_TIME_RE.exec(hhmm);
+  if (!p || !m) return Number.NaN;
+  return new Date(p.y, p.m - 1, p.d, Number(m[1]), Number(m[2]), 0, 0).getTime();
+}
+
+function localEndOfDayMs(ymd: string): number {
+  const p = parseYmd(ymd);
+  if (!p) return Number.NaN;
+  return new Date(p.y, p.m - 1, p.d, 23, 59, 59, 999).getTime();
+}
+
+/** 提醒卡与去重统一 key。 */
+export function countdownReminderKey(id: number, occurrenceKey: string): string {
+  return `countdown:${id}:${occurrenceKey}`;
+}
+
+/** 列表卡片脚部与摘要用简短提醒文案（如「当天 09:00」「提前3天 09:00」）。 */
+export function formatRemindBadgeLabel(daysBefore: number, remindTime: string): string {
+  const prefix = daysBefore === 0 ? "当天" : `提前${daysBefore}天`;
+  return `${prefix} ${remindTime}`;
+}
+
+/** 计算严格晚于 afterYmd 的下一次重复发生日（一次性返回 null）。 */
+export function nextOccurrenceAfter(
+  targetDate: string,
+  repeatType: CountdownRepeat,
+  afterYmd: string,
+): string | null {
+  if (repeatType === "none") return null;
+  const nextDay = subtractCalendarDays(afterYmd, -1);
+  return nextOccurrenceDate(targetDate, repeatType, nextDay);
+}
+
+/** 判断本次倒数日参数修改是否应重置已触发周期锚点键 remind_last_key。 */
+export function shouldResetCountdownRemindKey(
+  prev: Pick<Countdown, "target_date" | "mode" | "repeat_type" | "remind_days_before" | "remind_time">,
+  next: Pick<Countdown, "target_date" | "mode" | "repeat_type" | "remind_days_before" | "remind_time">,
+): boolean {
+  return (
+    prev.target_date !== next.target_date ||
+    prev.mode !== next.mode ||
+    prev.repeat_type !== next.repeat_type ||
+    prev.remind_days_before !== next.remind_days_before ||
+    prev.remind_time !== next.remind_time
+  );
+}
+
+export interface CountdownReminderEval {
+  due: boolean;
+  occurrenceKey: string;
+  remindDate: string;
+  remindAtMs: number;
+  daysRemaining: number;
+  nextWakeAtMs: number | null;
+}
+
+export type CountdownReminderFields = Pick<
+  Countdown,
+  "target_date" | "mode" | "repeat_type" | "remind_days_before" | "remind_time" | "remind_last_key"
+>;
+
+/** 确定当前周期待提醒的目标发生日锚点键；不可提醒时返回 null。 */
+export function resolveReminderOccurrence(
+  item: CountdownReminderFields,
+  todayYmd: string,
+): string | null {
+  if (!isValidRemindDaysBefore(item.remind_days_before)) return null;
+  if (!isValidRemindTime(item.remind_time)) return null;
+  if (!isValidYmd(item.target_date)) return null;
+
+  if (item.repeat_type === "none") {
+    // 一次性正数纪念日（目标日已过去）没有后续目标日，不触发提醒。
+    if (item.mode === "countup" && diffCalendarDays(todayYmd, item.target_date) < 0) {
+      return null;
+    }
+    return item.target_date;
+  }
+
+  return nextOccurrenceDate(item.target_date, item.repeat_type, todayYmd);
+}
+
+/**
+ * 评估单条倒数日在给定本地时刻 now 下的提醒状态：
+ * - 触发窗口为 [发生日 - 提前天数 @ HH:mm, 发生日 23:59:59.999]；
+ * - 窗口内且 remind_last_key !== occurrenceKey → 命中（支持跨天/晚开机补弹）；
+ * - 点击「知道了」写入 remind_last_key = occurrenceKey 后，本周期不再触发；
+ * - 重复倒数日跨入下一周期后 occurrenceKey 自动推进，自动重武装。
+ */
+export function evaluateCountdownReminder(
+  item: CountdownReminderFields,
+  now: Date,
+): CountdownReminderEval | null {
+  const todayYmd = toLocalYmd(now);
+  const occ = resolveReminderOccurrence(item, todayYmd);
+  if (!occ) return null;
+
+  const daysBefore = item.remind_days_before as CountdownRemindDays;
+  const time = item.remind_time as string;
+  const remindDate = subtractCalendarDays(occ, daysBefore);
+  const remindAtMs = localYmdHmToMs(remindDate, time);
+  const windowEndMs = localEndOfDayMs(occ);
+  if (!Number.isFinite(remindAtMs) || !Number.isFinite(windowEndMs)) return null;
+
+  const nowMs = now.getTime();
+  const daysRemaining = Math.max(0, diffCalendarDays(todayYmd, occ));
+
+  if (item.remind_last_key === occ) {
+    const nextOcc = nextOccurrenceAfter(item.target_date, item.repeat_type, occ);
+    const nextWakeAtMs = nextOcc
+      ? localYmdHmToMs(subtractCalendarDays(nextOcc, daysBefore), time)
+      : null;
+    return {
+      due: false,
+      occurrenceKey: occ,
+      remindDate,
+      remindAtMs,
+      daysRemaining,
+      nextWakeAtMs: nextWakeAtMs != null && Number.isFinite(nextWakeAtMs) ? nextWakeAtMs : null,
+    };
+  }
+
+  if (nowMs >= remindAtMs && nowMs <= windowEndMs) {
+    return {
+      due: true,
+      occurrenceKey: occ,
+      remindDate,
+      remindAtMs,
+      daysRemaining,
+      nextWakeAtMs: nowMs,
+    };
+  }
+
+  if (nowMs < remindAtMs) {
+    return {
+      due: false,
+      occurrenceKey: occ,
+      remindDate,
+      remindAtMs,
+      daysRemaining,
+      nextWakeAtMs: remindAtMs,
+    };
+  }
+
+  // 一次性倒数日已过发生日 23:59:59，不再补弹过期提醒。
+  return {
+    due: false,
+    occurrenceKey: occ,
+    remindDate,
+    remindAtMs,
+    daysRemaining: 0,
+    nextWakeAtMs: null,
+  };
+}
+
+export interface DueCountdownReminder {
+  item: Countdown;
+  occurrenceKey: string;
+  daysRemaining: number;
+  remindDate: string;
+}
+
+/** 返回所有在 now 时刻命中提醒窗口且本周期尚未确认的倒数日。 */
+export function getDueCountdownReminders(items: Countdown[], now: Date): DueCountdownReminder[] {
+  const out: DueCountdownReminder[] = [];
+  for (const item of items) {
+    const ev = evaluateCountdownReminder(item, now);
+    if (ev && ev.due) {
+      out.push({
+        item,
+        occurrenceKey: ev.occurrenceKey,
+        daysRemaining: ev.daysRemaining,
+        remindDate: ev.remindDate,
+      });
+    }
+  }
+  return out;
+}
+
+/** 返回所有倒数日中最早的下一次提醒唤醒 epoch 毫秒；无待提醒项返回 null。 */
+export function getNextCountdownWakeMs(
+  items: Countdown[],
+  now: Date,
+  ignoreKeys?: Set<string>,
+): number | null {
+  const nowMs = now.getTime();
+  let next: number | null = null;
+  for (const item of items) {
+    const ev = evaluateCountdownReminder(item, now);
+    if (!ev) continue;
+    // 当前周期已投递待用户点击「知道了」的卡片不重复设「立刻唤醒」定时器
+    if (ev.due && ignoreKeys?.has(countdownReminderKey(item.id, ev.occurrenceKey))) {
+      continue;
+    }
+    const candidate = ev.due ? nowMs : ev.nextWakeAtMs;
+    if (candidate == null || !Number.isFinite(candidate)) continue;
+    if (candidate <= nowMs) return nowMs;
+    if (next === null || candidate < next) next = candidate;
+  }
+  return next;
 }

@@ -50,6 +50,44 @@ fn is_valid_repeat(repeat: &str) -> bool {
     matches!(repeat, "none" | "monthly" | "yearly")
 }
 
+fn is_valid_remind_days(days: i64) -> bool {
+    matches!(days, 0 | 1 | 3 | 7)
+}
+
+fn is_valid_remind_time(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.len() != 5 || bytes[2] != b':' {
+        return false;
+    }
+    let Ok(hh) = s[0..2].parse::<u32>() else { return false; };
+    let Ok(mm) = s[3..5].parse::<u32>() else { return false; };
+    hh <= 23 && mm <= 59
+}
+
+fn normalize_remind_config(
+    days: Option<i64>,
+    time: Option<String>,
+) -> Result<(Option<i64>, Option<String>), String> {
+    match days {
+        None => Ok((None, None)),
+        Some(d) => {
+            if !is_valid_remind_days(d) {
+                return Err(format!("非法提前提醒天数：{d}（仅支持 0/1/3/7）"));
+            }
+            let normalized_time = match time.as_deref().map(str::trim) {
+                Some(t) if !t.is_empty() => {
+                    if !is_valid_remind_time(t) {
+                        return Err(format!("提醒时刻格式不正确：'{t}'（需为 HH:mm）"));
+                    }
+                    t.to_string()
+                }
+                _ => "09:00".to_string(),
+            };
+            Ok((Some(d), Some(normalized_time)))
+        }
+    }
+}
+
 fn normalize_category(raw: Option<&str>) -> Result<String, String> {
     let trimmed = raw.unwrap_or("other").trim();
     if trimmed.is_empty() {
@@ -181,6 +219,8 @@ fn create_in_conn(conn: &Connection, input: NewCountdownInput) -> Result<Countdo
             max_idx.unwrap_or(-1) + 1
         }
     };
+    let (remind_days_before, remind_time) =
+        normalize_remind_config(input.remind_days_before, input.remind_time)?;
     let now = chrono::Utc::now().to_rfc3339();
     conn.execute(
         "INSERT INTO countdowns \
@@ -197,8 +237,8 @@ fn create_in_conn(conn: &Connection, input: NewCountdownInput) -> Result<Countdo
             category,
             pinned,
             order_index,
-            input.remind_days_before,
-            input.remind_time,
+            remind_days_before,
+            remind_time,
             now
         ],
     )
@@ -238,7 +278,7 @@ fn update_in_conn(
             }
             d
         }
-        None => cur.target_date,
+        None => cur.target_date.clone(),
     };
     let mode = match patch.mode {
         Some(m) => {
@@ -247,7 +287,7 @@ fn update_in_conn(
             }
             m
         }
-        None => cur.mode,
+        None => cur.mode.clone(),
     };
     let repeat_type = match patch.repeat_type {
         Some(r) => {
@@ -256,7 +296,7 @@ fn update_in_conn(
             }
             r
         }
-        None => cur.repeat_type,
+        None => cur.repeat_type.clone(),
     };
     let category = match patch.category {
         Some(c) => normalize_category(Some(&c))?,
@@ -271,20 +311,35 @@ fn update_in_conn(
     } else {
         patch.order_index.or(cur.order_index)
     };
-    let remind_days_before = if patch.clear_remind_days_before.unwrap_or(false) {
+    let raw_remind_days = if patch.clear_remind_days_before.unwrap_or(false) {
         None
     } else {
         patch.remind_days_before.or(cur.remind_days_before)
     };
-    let remind_time = if patch.clear_remind_time.unwrap_or(false) {
+    let raw_remind_time = if patch.clear_remind_time.unwrap_or(false) {
         None
     } else {
-        patch.remind_time.or(cur.remind_time)
+        patch.remind_time.or_else(|| cur.remind_time.clone())
     };
+    let (remind_days_before, remind_time) =
+        normalize_remind_config(raw_remind_days, raw_remind_time)?;
+    let remind_params_changed = target_date != cur.target_date
+        || mode != cur.mode
+        || repeat_type != cur.repeat_type
+        || remind_days_before != cur.remind_days_before
+        || remind_time != cur.remind_time;
     let remind_last_key = if patch.clear_remind_last_key.unwrap_or(false) {
         None
+    } else if let Some(k) = patch.remind_last_key {
+        if !is_valid_ymd(&k) {
+            return Err(format!("提醒周期锚点格式不正确：'{k}'（需为有效 YYYY-MM-DD）"));
+        }
+        Some(k)
+    } else if remind_params_changed {
+        // 目标日/模式/重复/提前天数/时刻变更时自动重置周期标记，确保新设置能正常触发。
+        None
     } else {
-        patch.remind_last_key.or(cur.remind_last_key)
+        cur.remind_last_key
     };
     let now = chrono::Utc::now().to_rfc3339();
     conn.execute(
@@ -658,5 +713,169 @@ mod tests {
         let err = validate_import_countdowns(&mut rows).unwrap_err();
         assert!(err.contains("id 重复"));
         assert!(err.contains("target_date"));
+    }
+
+    #[test]
+    fn reminder_validation_and_anchor_key_reset() {
+        let conn = mem_conn();
+        // 非法提前天数或时刻应拒绝
+        assert!(create_in_conn(
+            &conn,
+            NewCountdownInput {
+                sync_id: None,
+                title: "坏提前天数".into(),
+                note: None,
+                target_date: "2027-01-10".into(),
+                mode: None,
+                repeat_type: None,
+                category: None,
+                pinned: None,
+                order_index: None,
+                remind_days_before: Some(2),
+                remind_time: Some("09:00".into()),
+            },
+        )
+        .is_err());
+        assert!(create_in_conn(
+            &conn,
+            NewCountdownInput {
+                sync_id: None,
+                title: "坏时刻".into(),
+                note: None,
+                target_date: "2027-01-10".into(),
+                mode: None,
+                repeat_type: None,
+                category: None,
+                pinned: None,
+                order_index: None,
+                remind_days_before: Some(3),
+                remind_time: Some("25:00".into()),
+            },
+        )
+        .is_err());
+
+        let created = create_in_conn(
+            &conn,
+            NewCountdownInput {
+                sync_id: None,
+                title: "考试".into(),
+                note: None,
+                target_date: "2027-01-10".into(),
+                mode: Some("countdown".into()),
+                repeat_type: Some("none".into()),
+                category: Some("exam".into()),
+                pinned: None,
+                order_index: None,
+                remind_days_before: Some(3),
+                remind_time: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(created.remind_time.as_deref(), Some("09:00"));
+
+        // 写回本周期锚点键
+        let acked = update_in_conn(
+            &conn,
+            created.id,
+            CountdownPatchInput {
+                title: None,
+                note: None,
+                clear_note: None,
+                target_date: None,
+                mode: None,
+                repeat_type: None,
+                category: None,
+                pinned: None,
+                order_index: None,
+                clear_order_index: None,
+                remind_days_before: None,
+                clear_remind_days_before: None,
+                remind_time: None,
+                clear_remind_time: None,
+                remind_last_key: Some("2027-01-10".into()),
+                clear_remind_last_key: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(acked.remind_last_key.as_deref(), Some("2027-01-10"));
+
+        // 仅改标题保留锚点键
+        let renamed = update_in_conn(
+            &conn,
+            created.id,
+            CountdownPatchInput {
+                title: Some("考研复试".into()),
+                note: None,
+                clear_note: None,
+                target_date: None,
+                mode: None,
+                repeat_type: None,
+                category: None,
+                pinned: None,
+                order_index: None,
+                clear_order_index: None,
+                remind_days_before: None,
+                clear_remind_days_before: None,
+                remind_time: None,
+                clear_remind_time: None,
+                remind_last_key: None,
+                clear_remind_last_key: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(renamed.remind_last_key.as_deref(), Some("2027-01-10"));
+
+        // 改提醒参数自动重置锚点键
+        let changed = update_in_conn(
+            &conn,
+            created.id,
+            CountdownPatchInput {
+                title: None,
+                note: None,
+                clear_note: None,
+                target_date: None,
+                mode: None,
+                repeat_type: None,
+                category: None,
+                pinned: None,
+                order_index: None,
+                clear_order_index: None,
+                remind_days_before: Some(1),
+                clear_remind_days_before: None,
+                remind_time: None,
+                clear_remind_time: None,
+                remind_last_key: None,
+                clear_remind_last_key: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(changed.remind_last_key, None);
+
+        // 关闭提醒同步清空时刻
+        let disabled = update_in_conn(
+            &conn,
+            created.id,
+            CountdownPatchInput {
+                title: None,
+                note: None,
+                clear_note: None,
+                target_date: None,
+                mode: None,
+                repeat_type: None,
+                category: None,
+                pinned: None,
+                order_index: None,
+                clear_order_index: None,
+                remind_days_before: None,
+                clear_remind_days_before: Some(true),
+                remind_time: None,
+                clear_remind_time: None,
+                remind_last_key: None,
+                clear_remind_last_key: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(disabled.remind_days_before, None);
+        assert_eq!(disabled.remind_time, None);
     }
 }

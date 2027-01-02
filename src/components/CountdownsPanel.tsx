@@ -9,6 +9,7 @@ import {
   defaultUnitMode,
   describeCountdown,
   formatDisplayParts,
+  formatRemindBadgeLabel,
   type CountdownUnitMode,
 } from "../services/countdownService";
 import { resolveCountdownTag, useCountdownTags } from "../utils/countdownTags";
@@ -233,7 +234,7 @@ export default function CountdownsPanel({ createSeq }: CountdownsPanelProps) {
             : `${item.title}，${display.headline}`
         }
         title={canCycleUnit && !isDropSlot ? `点击卡片切换为「${UNIT_MODE_NAMES[nextMode]}」` : undefined}
-        className={`cd-card${canCycleUnit ? " is-cycleable" : ""}${stateCls}${isDropSlot ? " is-drop-slot" : ""}`}
+        className={`cd-card cd-card--${tag.color}${canCycleUnit ? " is-cycleable" : ""}${stateCls}${isDropSlot ? " is-drop-slot" : ""}`}
         onPointerDown={(e) => startDrag(e, item.id, group, groupIds, handleCommitReorder)}
         onClick={() => {
           if (consumeSuppressedClick()) return;
@@ -320,6 +321,31 @@ export default function CountdownsPanel({ createSeq }: CountdownsPanelProps) {
             <p className="cd-card-note" title={item.note}>
               {item.note}
             </p>
+          )}
+
+          {item.remind_days_before != null && item.remind_time && (
+            <div className="cd-card-remind num">
+              <span
+                className={`cd-remind-pill cd-remind-pill--${tag.color}`}
+                title={`提前提醒：${formatRemindBadgeLabel(item.remind_days_before, item.remind_time)}`}
+              >
+                <svg
+                  width="11"
+                  height="11"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+                  <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+                </svg>
+                {formatRemindBadgeLabel(item.remind_days_before, item.remind_time)}
+              </span>
+            </div>
           )}
 
           <div className="cd-card-foot num">

@@ -103,4 +103,51 @@ describe("MemoryCountdownRepository 契约测试（1.8.0）", () => {
       ]),
     ).toThrow();
   });
+
+  it("校验提醒参数，并在修改目标日或提醒配置后自动重置 remind_last_key", async () => {
+    await expect(
+      repo.create({
+        title: "坏提前天数",
+        target_date: "2027-01-10",
+        remind_days_before: 2,
+        remind_time: "09:00",
+      }),
+    ).rejects.toThrow();
+    await expect(
+      repo.create({
+        title: "坏时刻",
+        target_date: "2027-01-10",
+        remind_days_before: 1,
+        remind_time: "25:00",
+      }),
+    ).rejects.toThrow();
+
+    const item = await repo.create({
+      title: "考试",
+      target_date: "2027-01-10",
+      remind_days_before: 3,
+    });
+    expect(item.remind_time).toBe("09:00");
+
+    const acked = await repo.update(item.id, { remind_last_key: "2027-01-10" });
+    expect(acked.remind_last_key).toBe("2027-01-10");
+
+    // 仅改备注保留周期锚点键
+    const noted = await repo.update(item.id, { note: "带证件" });
+    expect(noted.remind_last_key).toBe("2027-01-10");
+
+    // 改目标日期自动清空周期锚点键
+    const moved = await repo.update(item.id, { target_date: "2027-01-15" });
+    expect(moved.remind_last_key).toBeNull();
+
+    // 再次确认后改提醒时刻同样清空
+    await repo.update(item.id, { remind_last_key: "2027-01-15" });
+    const retimed = await repo.update(item.id, { remind_time: "20:00" });
+    expect(retimed.remind_last_key).toBeNull();
+
+    // 关闭提醒同步清空时刻
+    const cleared = await repo.update(item.id, { clear_remind_days_before: true });
+    expect(cleared.remind_days_before).toBeNull();
+    expect(cleared.remind_time).toBeNull();
+  });
 });

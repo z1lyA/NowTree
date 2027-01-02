@@ -1,5 +1,12 @@
 // 1.8.0：内存版倒数日仓储（浏览器预览 / vitest 契约测试共用）。
-import { isValidYmd, sortCountdowns } from "../services/countdownService";
+import {
+  isValidRemindDaysBefore,
+  isValidRemindTime,
+  isValidYmd,
+  shouldResetCountdownRemindKey,
+  sortCountdowns,
+} from "../services/countdownService";
+import { DEFAULT_COUNTDOWN_REMIND_TIME } from "../types/countdown";
 import type { Countdown, CountdownMode, CountdownRepeat } from "../types/countdown";
 import type {
   CountdownOrderUpdate,
@@ -10,6 +17,22 @@ import type {
 
 const VALID_MODES = new Set<CountdownMode>(["countdown", "countup"]);
 const VALID_REPEATS = new Set<CountdownRepeat>(["none", "monthly", "yearly"]);
+
+function normalizeRemindConfig(
+  days: number | null | undefined,
+  time: string | null | undefined,
+): { remind_days_before: number | null; remind_time: string | null } {
+  if (days == null) return { remind_days_before: null, remind_time: null };
+  if (!isValidRemindDaysBefore(days)) {
+    throw new Error(`非法提前提醒天数：${days}（仅支持 0/1/3/7）`);
+  }
+  const trimmed = time?.trim();
+  if (!trimmed) return { remind_days_before: days, remind_time: DEFAULT_COUNTDOWN_REMIND_TIME };
+  if (!isValidRemindTime(trimmed)) {
+    throw new Error(`提醒时刻格式不正确：'${trimmed}'（需为 HH:mm）`);
+  }
+  return { remind_days_before: days, remind_time: trimmed };
+}
 
 function normalizeCategory(raw?: string): string {
   const trimmed = (raw ?? "other").trim();
@@ -70,6 +93,10 @@ export class MemoryCountdownRepository implements CountdownRepository {
     const sameGroupMax = this.rows
       .filter((r) => (r.pinned ? 1 : 0) === pinned && r.order_index != null)
       .reduce((max, r) => Math.max(max, r.order_index as number), -1);
+    const { remind_days_before, remind_time } = normalizeRemindConfig(
+      input.remind_days_before,
+      input.remind_time,
+    );
     const now = new Date().toISOString();
     const row: Countdown = {
       id: this.nextId++,
@@ -82,8 +109,8 @@ export class MemoryCountdownRepository implements CountdownRepository {
       category: normalizeCategory(input.category),
       pinned,
       order_index: input.order_index ?? sameGroupMax + 1,
-      remind_days_before: input.remind_days_before ?? null,
-      remind_time: input.remind_time ?? null,
+      remind_days_before,
+      remind_time,
       remind_last_key: null,
       created_time: now,
       updated_time: now,
@@ -105,6 +132,39 @@ export class MemoryCountdownRepository implements CountdownRepository {
     const repeat_type = patch.repeat_type ?? cur.repeat_type;
     if (!VALID_REPEATS.has(repeat_type)) throw new Error(`非法重复类型：'${repeat_type}'`);
 
+    const rawRemindDays = patch.clear_remind_days_before
+      ? null
+      : patch.remind_days_before !== undefined
+        ? patch.remind_days_before
+        : cur.remind_days_before;
+    const rawRemindTime = patch.clear_remind_time
+      ? null
+      : patch.remind_time !== undefined
+        ? patch.remind_time
+        : cur.remind_time;
+    const { remind_days_before, remind_time } = normalizeRemindConfig(rawRemindDays, rawRemindTime);
+
+    const resetAnchor = shouldResetCountdownRemindKey(cur, {
+      target_date,
+      mode,
+      repeat_type,
+      remind_days_before,
+      remind_time,
+    });
+    let remind_last_key: string | null;
+    if (patch.clear_remind_last_key) {
+      remind_last_key = null;
+    } else if (patch.remind_last_key !== undefined) {
+      if (patch.remind_last_key !== null && !isValidYmd(patch.remind_last_key)) {
+        throw new Error(`提醒周期锚点格式不正确：'${patch.remind_last_key}'`);
+      }
+      remind_last_key = patch.remind_last_key;
+    } else if (resetAnchor) {
+      remind_last_key = null;
+    } else {
+      remind_last_key = cur.remind_last_key;
+    }
+
     const next: Countdown = {
       ...cur,
       title,
@@ -123,21 +183,9 @@ export class MemoryCountdownRepository implements CountdownRepository {
         : patch.order_index !== undefined
           ? patch.order_index
           : cur.order_index,
-      remind_days_before: patch.clear_remind_days_before
-        ? null
-        : patch.remind_days_before !== undefined
-          ? patch.remind_days_before
-          : cur.remind_days_before,
-      remind_time: patch.clear_remind_time
-        ? null
-        : patch.remind_time !== undefined
-          ? patch.remind_time
-          : cur.remind_time,
-      remind_last_key: patch.clear_remind_last_key
-        ? null
-        : patch.remind_last_key !== undefined
-          ? patch.remind_last_key
-          : cur.remind_last_key,
+      remind_days_before,
+      remind_time,
+      remind_last_key,
       updated_time: new Date().toISOString(),
     };
     this.rows[idx] = next;

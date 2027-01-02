@@ -7,6 +7,9 @@ import { onToast } from "../toast";
 import type { ToastAction } from "./useToast";
 import { invoke } from "@tauri-apps/api/core";
 import type { Transaction } from "../types/transaction";
+import type { Countdown } from "../types/countdown";
+import { getNextCountdownWakeMs } from "../services/countdownService";
+import { getSentCountdownReminderKeys } from "../store/useCountdownStore";
 
 // 提醒扫描周期（毫秒）：每 30 秒检查一次到期且未弹过的提醒。
 export const REMINDER_SCAN_MS = 30000;
@@ -20,17 +23,19 @@ export function useReminderScan(checkReminders: () => void) {
   }, [checkReminders]);
 }
 
-// 1.1.5：到点**精确**触发提醒（不再依赖 30 秒轮询的粒度）。
-//  - 前端按 active 里最早的一条 reminder_time 设一个兜底 setTimeout；
+// 1.1.5 / 1.8.0：到点**精确**触发提醒（事务提醒 + 倒数日提前提醒取最早时刻）。
+//  - 前端按 active 与 countdowns 里最早的一条提醒时间设一个兜底 setTimeout；
 //  - 同时交给 Rust 精确等待（schedule_reminder_fire），到点后 emit nowtree:reminder-due，
 //    由主窗口监听并调用 checkReminders——窗口在托盘 / 被系统节流时也比纯前端定时更可靠。
 //  - 30 秒轮询仍保留（useReminderScan），作为系统休眠 / 事件丢失时的兜底。
 export function useReminderScheduler(
   checkReminders: () => void,
   active: Transaction[],
+  countdowns: Countdown[] = [],
 ) {
   useEffect(() => {
-    const now = Date.now();
+    const nowDate = new Date();
+    const now = nowDate.getTime();
     let next: number | null = null;
     for (const t of active) {
       if (t.status === "completed" || t.reminder_done === 1 || !t.reminder_time) continue;
@@ -43,6 +48,14 @@ export function useReminderScheduler(
       if (next === null || ts < next) next = ts;
     }
 
+    if (next !== now && countdowns.length > 0) {
+      const cdNext = getNextCountdownWakeMs(countdowns, nowDate, getSentCountdownReminderKeys());
+      if (cdNext !== null) {
+        if (cdNext <= now) next = now;
+        else if (next === null || cdNext < next) next = cdNext;
+      }
+    }
+
     // null = 没有待触发的提醒，顺手取消 Rust 侧的旧定时器
     void invoke("schedule_reminder_fire", { atMs: next }).catch(() => {});
     if (next === null) return;
@@ -52,7 +65,7 @@ export function useReminderScheduler(
       Math.max(0, next - Date.now()) + 60,
     );
     return () => window.clearTimeout(timer);
-  }, [active, checkReminders]);
+  }, [active, countdowns, checkReminders]);
 }
 
 export function useDeadlineNormalize(normalize: () => void) {

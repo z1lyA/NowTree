@@ -415,3 +415,103 @@ export function ReminderTimePopover({
     </div>
   );
 }
+
+interface TimeOnlyPopoverProps {
+  /** 本地 24 小时制 HH:mm */
+  value: string;
+  onChange: (hhmm: string) => void;
+  onClose: () => void;
+}
+
+const TIME_ONLY_PRESETS: { label: string; hour: number; min: number }[] = [
+  { label: "09:00", hour: 9, min: 0 },
+  { label: "12:00", hour: 12, min: 0 },
+  { label: "20:00", hour: 20, min: 0 },
+];
+
+function parseHm(value: string): { hour: number; min: number } {
+  const m = /^(\d{2}):(\d{2})$/.exec(value);
+  if (m) {
+    const h = Number(m[1]);
+    const min = Number(m[2]);
+    if (h >= 0 && h <= 23 && min >= 0 && min <= 59) return { hour: h, min };
+  }
+  return { hour: 9, min: 0 };
+}
+
+/** 仅时刻（HH:mm）版惯性鼓轮弹层，复用同一套 TimeWheel 物理手感。 */
+export function TimeOnlyPopover({ value, onChange, onClose }: TimeOnlyPopoverProps) {
+  const init = parseHm(value);
+  const [hour, setHour] = useState(init.hour);
+  const [min, setMin] = useState(init.min);
+  const popRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    function onDocDown(e: MouseEvent) {
+      const target = e.target as HTMLElement | null;
+      if (popRef.current && target && !popRef.current.contains(target)) {
+        if (target.closest(".cd-time-trigger")) return;
+        onClose();
+      }
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      }
+    }
+    document.addEventListener("mousedown", onDocDown);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("mousedown", onDocDown);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [onClose]);
+
+  function commit(nextHour: number, nextMin: number) {
+    onChange(`${pad2(nextHour)}:${pad2(nextMin)}`);
+  }
+
+  return (
+    <div ref={popRef} className="time-popover cd-time-popover">
+      <div className="time-popover-presets">
+        {TIME_ONLY_PRESETS.map((p) => (
+          <button
+            key={p.label}
+            type="button"
+            className="time-preset-btn num"
+            onClick={() => {
+              setHour(p.hour);
+              setMin(p.min);
+              commit(p.hour, p.min);
+            }}
+          >
+            {p.label}
+          </button>
+        ))}
+      </div>
+      <div className="time-wheels-wrap">
+        <div className="time-wheels-highlight" />
+        <TimeWheel
+          max={23}
+          value={hour}
+          ariaLabel="小时"
+          onChange={(h) => {
+            setHour(h);
+            commit(h, min);
+          }}
+        />
+        <span className="time-wheel-colon">:</span>
+        <TimeWheel
+          max={59}
+          value={min}
+          ariaLabel="分钟"
+          onChange={(m) => {
+            setMin(m);
+            commit(hour, m);
+          }}
+        />
+      </div>
+    </div>
+  );
+}

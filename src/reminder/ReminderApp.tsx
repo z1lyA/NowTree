@@ -3,11 +3,12 @@
 // 1.1.9 起是「一卡一窗口」：每个提醒窗口（标签 reminder-N）只渲染一张卡，
 // 多张卡由 Rust 分配槽位、各自开窗并纵向排列，窗口之间不共享 React 状态。
 //
-// 三种卡片各自采用最贴合使用场景的布局：
-//   - task   事务提醒：方向 D 极简紧凑横幅 + 10 秒倒计时细进度条（悬停暂停）
-//   - review Inbox 每周回顾：R1 数字锚点卡（左侧琥珀待整理数量徽章 + 底部轻分隔操作栏）
-//   - daily  每日摘要 / 夜间休息：M1 时段报刊简卡（四时段氛围微晕 + 细引线短句 + 上限 5 条微行清单）
-//   - preview 设置里的实验卡：沿用 task 紧凑横幅，仅展示关闭按钮
+// 四种卡片各自采用最贴合使用场景的布局：
+//   - task      事务提醒：方向 D 极简紧凑横幅 + 10 秒倒计时细进度条（悬停暂停）
+//   - review    Inbox 每周回顾：R1 数字锚点卡（左侧琥珀待整理数量徽章 + 底部轻分隔操作栏）
+//   - daily     每日摘要 / 夜间休息：M1 时段报刊简卡（四时段氛围微晕 + 细引线短句 + 上限 5 条微行清单）
+//   - countdown 倒数日提前提醒：剩余天数徽章卡（跟随标签色，不自动消失，仅「知道了」写回周期锚点）
+//   - preview   设置里的实验卡：沿用 task 紧凑横幅，仅展示关闭按钮
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
@@ -51,6 +52,15 @@ function BellIcon() {
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
       <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+    </svg>
+  );
+}
+
+function CalendarBadgeIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="18" rx="2" />
+      <path d="M16 2v4M8 2v4M3 10h18" />
     </svg>
   );
 }
@@ -250,6 +260,24 @@ export default function ReminderApp() {
     closeCard();
   }
 
+  function acknowledgeCountdown(c: ReminderCard) {
+    if (c.id == null || !c.occurrenceKey) {
+      closeCard();
+      return;
+    }
+    void runCardAction(async () => {
+      // 仅写回倒数日本周期锚点键，绝不写入事务表、归档或月度树统计。
+      await invoke("update_countdown", {
+        id: c.id,
+        patch: {
+          remind_last_key: c.occurrenceKey,
+        },
+      });
+      closeCard();
+      await emit("nowtree:data-changed");
+    });
+  }
+
   if (!card) return null;
 
   const slot = card.slot ?? "morning";
@@ -423,6 +451,51 @@ export default function ReminderApp() {
           </div>
         </article>
       )}
+
+      {/* ④ 倒数日提前提醒：剩余天数徽章卡（不自动消失，仅「知道了」确认本周期） */}
+      {card.kind === "countdown" && (() => {
+        const daysRem = Math.max(0, card.daysRemaining ?? 0);
+        const isToday = daysRem === 0;
+        const rawColor = card.categoryColor ?? "accent";
+        const cdColor = ["accent", "warn", "danger", "evening", "neutral"].includes(rawColor)
+          ? rawColor
+          : "accent";
+        const statusText = isToday ? "就是今天" : `还有 ${daysRem} 天`;
+        const subParts = [card.targetDate, statusText, card.note].filter(Boolean);
+        return (
+          <article className={`rcard rcard--countdown rcard--cd-${cdColor}`}>
+            <div className="rcard-cd-top">
+              <div className="rcard-cd-badge num" aria-hidden="true">
+                <span className="rcard-cd-num">{isToday ? "今" : daysRem}</span>
+                <span className="rcard-cd-unit">{isToday ? "天" : "天后"}</span>
+              </div>
+              <div className="rcard-cd-body">
+                <div className="rcard-cd-kicker">
+                  <CalendarBadgeIcon />
+                  <span>倒数日{card.categoryLabel ? ` · ${card.categoryLabel}` : ""}</span>
+                </div>
+                <h3 className="rcard-cd-title" title={card.title}>
+                  {card.title}
+                </h3>
+                <p className="rcard-cd-sub num" title={subParts.join(" · ")}>
+                  {subParts.join(" · ")}
+                </p>
+                {error && <p className="rcard-error">{error}</p>}
+              </div>
+            </div>
+            <div className="rcard-cd-foot">
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={busy}
+                onClick={() => acknowledgeCountdown(card)}
+              >
+                知道了
+              </button>
+            </div>
+          </article>
+        );
+      })()}
     </div>
   );
 }
